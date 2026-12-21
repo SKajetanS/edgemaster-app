@@ -68,6 +68,49 @@ export class ClockModel {
   toHostMs(devUs) { return ((devUs - this.a) / this.b) / 1000; }
 }
 
+/**
+ * Robust per-session sample clock: fits  t = t0 + period * (seq - seq0)  to the
+ * device timestamps of a recording. The IMU's own oscillator is stable over minutes but
+ * differs from its nominal ODR by up to a few % (board #1: 105.47 Hz instead of 104), and
+ * the per-packet timestamps carry jitter and occasional phase steps (firmware time model
+ * disturbed by loop stalls). One straight line through all samples removes both.
+ * Iterative least squares with outlier rejection; if the data cannot be described by a
+ * single line (real time gap, e.g. FIFO overrun), returns ok:false and callers keep the
+ * original timestamps.
+ * @param {ArrayLike<number>} seq   sample sequence numbers (increasing)
+ * @param {ArrayLike<number>} tUs   device time of each sample (unwrapped microseconds)
+ * @param {{nominalPeriodUs?:number, tolUs?:number}} opt
+ */
+export function fitSampleClock(seq, tUs, { nominalPeriodUs = 1e6 / 104, tolUs = 3000 } = {}) {
+  const n = seq.length;
+  if (n < 50) return { ok: false, reason: 'too few samples' };
+  const s0 = seq[0];
+  let use = new Uint8Array(n).fill(1);
+  let a = 0, b = nominalPeriodUs, inliers = n;
+  for (let iter = 0; iter < 6; iter++) {
+    let m = 0, sx = 0, sy = 0;
+    for (let i = 0; i < n; i++) if (use[i]) { m++; sx += seq[i] - s0; sy += tUs[i]; }
+    if (m < 50) return { ok: false, reason: 'too few inliers' };
+    const mx = sx / m, my = sy / m;
+    let sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) if (use[i]) { const dx = seq[i] - s0 - mx; sxx += dx * dx; sxy += dx * (tUs[i] - my); }
+    b = sxx > 0 ? sxy / sxx : nominalPeriodUs;
+    a = my - b * mx;
+    // threshold: tolerance, tightened on later iterations
+    const thr = iter === 0 ? tolUs * 50 : tolUs;
+    const next = new Uint8Array(n);
+    inliers = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(tUs[i] - (a + b * (seq[i] - s0))) <= thr) { next[i] = 1; inliers++; }
+    use = next;
+  }
+  const ok = Math.abs(b / nominalPeriodUs - 1) < 0.06 && inliers >= 0.8 * n;
+  return {
+    ok, reason: ok ? '' : 'timestamps not linear (time gap or bad clock)',
+    periodUs: b, hz: 1e6 / b, inlierFrac: inliers / n,
+    t: (s) => a + b * (s - s0),
+  };
+}
+
 /** Unwraps u32 device timestamps of a stream (monotonic sequence). */
 export class Unwrapper32 {
   constructor() { this.base = 0; this.last = null; }

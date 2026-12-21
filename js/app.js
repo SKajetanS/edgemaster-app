@@ -606,5 +606,5 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 if (!window.isSecureContext) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-21a';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-21b';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster web app gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);

@@ -2,6 +2,7 @@
 // back-fills them from the sensors' RAM/flash buffers, maps device time to a common
 // host timeline and stores finished sessions in IndexedDB.
 import { ACC_LSB_G, GYR_LSB_DPS, ODR_HZ, PKT, PKT_FLAG } from '../protocol/protocol.js';
+import { fitSampleClock } from '../algorithms/timesync.js';
 
 /** Where a recorded sample came from (diagnostics of the lock-screen / background path).
  *  LIVE: normal notification; DELAYED: live packet sent from the sensor's RAM backlog after
@@ -196,6 +197,10 @@ export class Recorder extends EventTarget {
     for (const rec of this.recs.values()) {
       const d = rec.device;
       const a = rec.store.toArrays();
+      // One straight line seq -> device time (true IMU rate, no packet jitter / phase steps).
+      const fit = fitSampleClock(a.seq, a.tDevUs, { nominalPeriodUs: 1e6 / ODR_HZ[rec.odr] });
+      if (fit.ok) for (let i = 0; i < a.seq.length; i++) a.tDevUs[i] = fit.t(a.seq[i]);
+      rec.timeFit = { ok: fit.ok, hz: fit.ok ? fit.hz : null, inlierFrac: fit.inlierFrac ?? null, reason: fit.reason };
       // device time -> host time with the clock model of that device
       const tHost = new Float64Array(a.seq.length);
       const c = d.clock;
@@ -222,6 +227,7 @@ export class Recorder extends EventTarget {
         srcCount: [SRC.LIVE, SRC.DELAYED, SRC.BACKFILL].map((v) => a.src.reduce((s, x) => s + (x === v ? 1 : 0), 0)),
         missing: gaps.reduce((s, [x, y]) => s + y - x + 1, 0),
         overruns: rec.overruns,
+        timeFit: rec.timeFit,
       });
     }
     return {
@@ -276,7 +282,8 @@ export function sessionToCsv(session, processed = null) {
   rows.push('# EdgeMaster session ' + session.name + ' (' + session.startedAt + ')');
   for (const d of session.devices) {
     const sc = d.srcCount ? ` sources live ${d.srcCount[0]} delayed ${d.srcCount[1]} backfill ${d.srcCount[2]}` : '';
-    rows.push(`# device ${d.uid} side ${sideName[d.side] ?? '?'} fw ${d.fw} odr ${d.odrHz} Hz samples ${d.seq.length} missing ${d.missing}${sc} clock drift ${d.clock.driftPpm.toFixed(1)} ppm`);
+    const tf = d.timeFit ? (d.timeFit.ok ? ` measured ${d.timeFit.hz.toFixed(2)} Hz (fit inliers ${(d.timeFit.inlierFrac * 100).toFixed(1)}%)` : ` time fit failed: ${d.timeFit.reason}`) : '';
+    rows.push(`# device ${d.uid} side ${sideName[d.side] ?? '?'} fw ${d.fw} odr ${d.odrHz} Hz${tf} samples ${d.seq.length} missing ${d.missing}${sc} clock drift ${d.clock.driftPpm.toFixed(1)} ppm`);
   }
   for (const e of session.events ?? []) rows.push(`# event t_ms ${e.tMs === null ? '?' : e.tMs.toFixed(0)} ${e.what}`);
   rows.push('# units: t_ms host-synchronised session time; acc in g (sensor frame); gyro in deg/s (sensor frame); roll/pitch deg (boot frame, estimate)');
