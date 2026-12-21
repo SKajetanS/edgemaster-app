@@ -81,6 +81,7 @@ async function addDevice(dev) {
   dev.addEventListener('status', () => renderDevices());
   dev.addEventListener('packet', (e) => onPacket(dev, e.detail.pkt));
   dev.addEventListener('reconnected', () => onReconnected(dev));
+  dev.addEventListener('state', (e) => { if (e.detail.state === 'reconnecting') state.recorder.note(`${dev.name} disconnected`); });
   dev.addEventListener('event', (e) => { if (e.detail.ev === 3) log(`${dev.name}: bufor flash zawinięty (najstarsze dane nadpisane)`); });
   await dev.connect();
   // calibration: device blob first (travels with the sensor), else local copy
@@ -263,10 +264,12 @@ function onPacket(dev, pkt) {
 
 async function onReconnected(dev) {
   log(`${dev.name}: połączono ponownie`);
+  state.recorder.note(`${dev.name} reconnected`);
   try {
     await dev.startStream(0);
     if (state.recorder.active) {
       const n = await state.recorder.backfillDevice(dev);
+      state.recorder.note(`${dev.name} back-filled ${n} samples after reconnect`);
       if (n) log(`${dev.name}: uzupełniono ${n} próbek z bufora czujnika`);
     }
   } catch (e) { log(`${dev.name}: ${errText(e)}`); }
@@ -583,22 +586,25 @@ function evaluateStep(step, devs, data, panel) {
 // ---------------------------------------------------------------- background / lock screen
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') {
+    state.recorder.note('app hidden (screen locked / background)');
     if (state.recorder.active) log('Ekran zablokowany/aplikacja w tle – czujniki buforują dane we flash.');
     return;
   }
   if (!state.recorder.active) return;
+  state.recorder.note(`app visible (sensors: ${state.devices.map((d) => `${d.name} ${d.state}`).join(', ')})`);
   banner('Wznowiono – uzupełniam dane z buforów czujników…');
   for (const d of state.devices) {
     if (d.state !== 'connected') continue;
     try {
       await d.startStream(0);
       const n = await state.recorder.backfillDevice(d);
-      if (n) log(`${d.name}: uzupełniono ${n} próbek po powrocie z tła`);
+      state.recorder.note(`${d.name} back-filled ${n} samples after returning from background`);
+      log(`${d.name}: po powrocie z tła uzupełniono ${n} próbek`);
     } catch (e) { log(`${d.name}: ${errText(e)}`); }
   }
   banner('');
 });
 
 if (!window.isSecureContext) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-18c';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-21a';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster web app gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);

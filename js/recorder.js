@@ -1,7 +1,13 @@
 // Session recording: collects samples of both boots by sequence number, detects gaps,
 // back-fills them from the sensors' RAM/flash buffers, maps device time to a common
 // host timeline and stores finished sessions in IndexedDB.
-import { ACC_LSB_G, GYR_LSB_DPS, ODR_HZ } from '../protocol/protocol.js';
+import { ACC_LSB_G, GYR_LSB_DPS, ODR_HZ, PKT, PKT_FLAG } from '../protocol/protocol.js';
+
+/** Where a recorded sample came from (diagnostics of the lock-screen / background path).
+ *  LIVE: normal notification; DELAYED: live packet sent from the sensor's RAM backlog after
+ *  the link stalled (flag DELAYED); BACKFILL: requested later from the RAM ring / flash log. */
+export const SRC = { LIVE: 1, DELAYED: 2, BACKFILL: 3 };
+export const SRC_LETTER = ['', 'L', 'D', 'B'];
 
 /** Store of samples keyed by sequence number (chunked, sparse-safe). */
 export class SampleStore {
@@ -16,15 +22,16 @@ export class SampleStore {
     const ci = Math.floor(seq / SampleStore.CH);
     let c = this.chunks.get(ci);
     if (!c) {
-      c = { raw: new Int16Array(SampleStore.CH * 6), t: new Float64Array(SampleStore.CH), has: new Uint8Array(SampleStore.CH) };
+      c = { raw: new Int16Array(SampleStore.CH * 6), t: new Float64Array(SampleStore.CH), has: new Uint8Array(SampleStore.CH), src: new Uint8Array(SampleStore.CH) };
       this.chunks.set(ci, c);
     }
     return c;
   }
-  put(seq, raw6, tDevUs) {
+  /** src: SRC.* of the first copy received (a later duplicate keeps the original source). */
+  put(seq, raw6, tDevUs, src = SRC.LIVE) {
     const c = this._chunk(seq);
     const k = seq % SampleStore.CH;
-    if (!c.has[k]) this.count++;
+    if (!c.has[k]) { this.count++; c.src[k] = src; }
     c.has[k] = 1;
     c.raw.set(raw6, k * 6);
     c.t[k] = tDevUs;
@@ -49,7 +56,7 @@ export class SampleStore {
   /** Ordered arrays of the samples present. */
   toArrays() {
     const n = this.count;
-    const seq = new Uint32Array(n), t = new Float64Array(n), raw = new Int16Array(n * 6);
+    const seq = new Uint32Array(n), t = new Float64Array(n), raw = new Int16Array(n * 6), src = new Uint8Array(n);
     let j = 0;
     for (let s = this.minSeq; s <= this.maxSeq && j < n; s++) {
       const c = this.chunks.get(Math.floor(s / SampleStore.CH));
@@ -57,10 +64,11 @@ export class SampleStore {
       if (!c || !c.has[k]) continue;
       seq[j] = s;
       t[j] = c.t[k];
+      src[j] = c.src[k];
       raw.set(c.raw.subarray(k * 6, k * 6 + 6), j * 6);
       j++;
     }
-    return { seq, tDevUs: t, raw };
+    return { seq, tDevUs: t, raw, src };
   }
 }
 
@@ -94,10 +102,11 @@ export class DeviceRecording {
     if (pkt.flags & 1) this.overruns++;
     const t0 = this._unwrap(pkt.t0);
     const period = 1e6 / ODR_HZ[pkt.odr];
+    const src = pkt.type === PKT.BACKFILL ? SRC.BACKFILL : (pkt.flags & PKT_FLAG.DELAYED ? SRC.DELAYED : SRC.LIVE);
     for (let i = 0; i < pkt.n; i++) {
       const seq = pkt.seq + i;
       if (this.firstSeq !== null && seq < this.firstSeq) continue;
-      this.store.put(seq, pkt.raw.subarray(i * 6, i * 6 + 6), t0 + i * period);
+      this.store.put(seq, pkt.raw.subarray(i * 6, i * 6 + 6), t0 + i * period, src);
     }
   }
 }
@@ -108,10 +117,15 @@ export class Recorder extends EventTarget {
     this.active = false;
     this.recs = new Map(); // device.id -> DeviceRecording
     this.startedAt = null;
+    this.events = [];   // {tPerfMs, what}: background/lock and link events during the session
   }
+
+  /** Marks an event (app hidden/visible, disconnect, reconnect, back-fill) in the session. */
+  note(what) { if (this.active) this.events.push({ tPerfMs: performance.now(), what }); }
 
   async start(devices, { odr = 0 } = {}) {
     this.recs.clear();
+    this.events = [];
     this.startedAt = new Date();
     for (const d of devices) {
       const rec = new DeviceRecording(d);
@@ -204,6 +218,8 @@ export class Recorder extends EventTarget {
         seq: a.seq,
         t: tHost,
         raw: a.raw,
+        src: a.src,
+        srcCount: [SRC.LIVE, SRC.DELAYED, SRC.BACKFILL].map((v) => a.src.reduce((s, x) => s + (x === v ? 1 : 0), 0)),
         missing: gaps.reduce((s, [x, y]) => s + y - x + 1, 0),
         overruns: rec.overruns,
       });
@@ -214,6 +230,8 @@ export class Recorder extends EventTarget {
       startedAt: this.startedAt.toISOString(),
       durationS: Math.max(0, ...devices.map((x) => (x.t.length ? x.t[x.t.length - 1] / 1000 : 0))),
       devices,
+      // same timeline as t_ms in the CSV (ms after the first sample)
+      events: this.events.map((e) => ({ tMs: Number.isFinite(tRef) ? e.tPerfMs - tRef : null, what: e.what })),
     };
   }
 }
@@ -257,10 +275,13 @@ export function sessionToCsv(session, processed = null) {
   const rows = [];
   rows.push('# EdgeMaster session ' + session.name + ' (' + session.startedAt + ')');
   for (const d of session.devices) {
-    rows.push(`# device ${d.uid} side ${sideName[d.side] ?? '?'} fw ${d.fw} odr ${d.odrHz} Hz samples ${d.seq.length} missing ${d.missing} clock drift ${d.clock.driftPpm.toFixed(1)} ppm`);
+    const sc = d.srcCount ? ` sources live ${d.srcCount[0]} delayed ${d.srcCount[1]} backfill ${d.srcCount[2]}` : '';
+    rows.push(`# device ${d.uid} side ${sideName[d.side] ?? '?'} fw ${d.fw} odr ${d.odrHz} Hz samples ${d.seq.length} missing ${d.missing}${sc} clock drift ${d.clock.driftPpm.toFixed(1)} ppm`);
   }
+  for (const e of session.events ?? []) rows.push(`# event t_ms ${e.tMs === null ? '?' : e.tMs.toFixed(0)} ${e.what}`);
   rows.push('# units: t_ms host-synchronised session time; acc in g (sensor frame); gyro in deg/s (sensor frame); roll/pitch deg (boot frame, estimate)');
-  rows.push('t_ms,side,seq,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,roll_deg,pitch_deg');
+  rows.push('# src: L = live, D = live but delayed (sensor RAM backlog after a stall), B = back-filled later from sensor RAM/flash');
+  rows.push('t_ms,side,seq,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,roll_deg,pitch_deg,src');
   const all = [];
   session.devices.forEach((d, di) => {
     const pr = processed?.[di];
@@ -276,6 +297,7 @@ export function sessionToCsv(session, processed = null) {
       (r[k] * ACC_LSB_G).toFixed(4), (r[k + 1] * ACC_LSB_G).toFixed(4), (r[k + 2] * ACC_LSB_G).toFixed(4),
       (r[k + 3] * GYR_LSB_DPS).toFixed(3), (r[k + 4] * GYR_LSB_DPS).toFixed(3), (r[k + 5] * GYR_LSB_DPS).toFixed(3),
       pr ? pr.roll[i].toFixed(2) : '', pr ? pr.pitch[i].toFixed(2) : '',
+      d.src ? SRC_LETTER[d.src[i]] ?? '' : '',
     ].join(','));
   }
   return rows.join('\n');
