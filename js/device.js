@@ -2,7 +2,7 @@
 // Events (EventTarget): 'state' {state}, 'packet' {pkt}, 'status' {status}, 'event' {ev, payload},
 //                       'log' {msg}
 import * as P from '../protocol/protocol.js';
-import { ClockModel } from '../algorithms/timesync.js';
+import { ClockModel, hostNow } from '../algorithms/timesync.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Readable text for any thrown value: Bluefy/WebKit sometimes reject with plain strings
@@ -70,6 +70,8 @@ export class EdgeMasterDevice extends EventTarget {
     this.side = 0;
     this.streaming = false;
     this.lastPacketAt = 0;
+    this._bound = new WeakSet();   // characteristic objects that already have our listeners
+    this._reconnecting = false;
     this._onDisc = () => this._handleDisconnect();
     bt.addEventListener('gattserverdisconnected', this._onDisc);
   }
@@ -108,15 +110,18 @@ export class EdgeMasterDevice extends EventTarget {
       this.side = this.info.side;
       step = 'read status';
       this.status = P.parseStatus(await this.chars.status.readValue());
-      if (!this._listeners) {
-        this._listeners = true;
-        this.chars.response.addEventListener('characteristicvaluechanged', (e) => this._onResponse(e.target.value));
-        this.chars.data.addEventListener('characteristicvaluechanged', (e) => this._onData(e.target.value));
-        this.chars.status.addEventListener('characteristicvaluechanged', (e) => {
-          this.status = P.parseStatus(e.target.value);
-          this.dispatchEvent(new CustomEvent('status', { detail: { status: this.status } }));
-        });
-      }
+      // A browser may hand out new characteristic objects after a reconnect: bind per object.
+      const bind = (ch, fn) => {
+        if (this._bound.has(ch)) return;
+        this._bound.add(ch);
+        ch.addEventListener('characteristicvaluechanged', (e) => fn(e.target.value));
+      };
+      bind(this.chars.response, (v) => this._onResponse(v));
+      bind(this.chars.data, (v) => this._onData(v));
+      bind(this.chars.status, (v) => {
+        this.status = P.parseStatus(v);
+        this.dispatchEvent(new CustomEvent('status', { detail: { status: this.status } }));
+      });
       for (const k of ['response', 'data', 'status']) {
         step = `notifications ${k}`;
         await this.chars[k].startNotifications();
@@ -151,7 +156,7 @@ export class EdgeMasterDevice extends EventTarget {
   async disconnect() {
     this.wantConnected = false;
     clearInterval(this.syncTimer);
-    if (this.bt.gatt.connected) this.bt.gatt.disconnect();
+    try { this.bt.gatt.disconnect(); } catch { /* also aborts a pending connect */ }
     this._setState('disconnected');
   }
 
@@ -162,24 +167,33 @@ export class EdgeMasterDevice extends EventTarget {
     this.gattQueue = Promise.resolve();
     if (!this.wantConnected) { this._setState('disconnected'); return; }
     this._setState('reconnecting');
-    while (this.wantConnected && !this.bt.gatt.connected) {
-      const delay = Math.min(10000, 500 * 2 ** this.reconnectAttempt++);
-      this._log(`reconnect in ${delay} ms`);
-      await sleep(delay);
-      if (!this.wantConnected) break;
-      try {
-        await this.connect();
-        this.dispatchEvent(new CustomEvent('reconnected'));
-        return;
-      } catch (e) {
-        this._log(`reconnect failed: ${errText(e)}`);
+    if (this._reconnecting) return;    // the loop below is already running and will retry
+    this._reconnecting = true;
+    try {
+      while (this.wantConnected) {
+        const delay = Math.min(10000, 500 * 2 ** this.reconnectAttempt++);
+        this._log(`reconnect in ${delay} ms`);
+        await sleep(delay);
+        if (!this.wantConnected) break;
+        try {
+          await this.connect();
+          if (!this.bt.gatt.connected) continue;   // dropped again during the last step
+          this.dispatchEvent(new CustomEvent('reconnected'));
+          return;
+        } catch (e) {
+          if (!this.wantConnected) break;
+          this._log(`reconnect failed: ${errText(e)}`);
+          this._setState('reconnecting');
+          // linked but setup failed half-way: start again from a clean link
+          if (this.bt.gatt.connected) try { this.bt.gatt.disconnect(); } catch { /* ignore */ }
+        }
       }
-    }
+    } finally { this._reconnecting = false; }
   }
 
   _onData(v) {
     const pkt = P.parseDataPacket(v);
-    this.lastPacketAt = performance.now();
+    this.lastPacketAt = hostNow();
     this.dispatchEvent(new CustomEvent('packet', { detail: { pkt } }));
   }
 
@@ -190,7 +204,7 @@ export class EdgeMasterDevice extends EventTarget {
       const p = this.pending.get(key);
       if (p) {
         this.pending.delete(key);
-        p.resolve({ status: r.status, payload: r.payload, tRecv: performance.now() });
+        p.resolve({ status: r.status, payload: r.payload, tRecv: hostNow() });
       }
     } else if (r.kind === 'evt') {
       this.dispatchEvent(new CustomEvent('event', { detail: r }));
@@ -209,9 +223,10 @@ export class EdgeMasterDevice extends EventTarget {
         if (this.pending.delete(key)) reject(new Error(`timeout op 0x${op.toString(16)}`));
       }, timeout);
     });
+    res.catch(() => {});   // the link may drop while the write below is still pending
     let tSend = 0;
     await this._gatt(() => {
-      tSend = performance.now();
+      tSend = hostNow();
       return writeRsp(this.chars.control, P.encodeCommand(op, seq, payload));
     });
     const r = await res;
@@ -274,7 +289,7 @@ export class EdgeMasterDevice extends EventTarget {
     this.syncTimer = setInterval(run, 10000);
   }
 
-  /** Device u32 microseconds -> host ms (performance.now timeline), unwrapped near the
+  /** Device u32 microseconds -> host ms (hostNow() timeline), unwrapped near the
    *  latest sync point. */
   devToHostMs(devUs32) {
     const c = this.clock;

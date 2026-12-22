@@ -1,0 +1,101 @@
+{
+ "id": "2026-12-22c-1ebafa4",
+ "note": "aktualizacje bez komputera",
+ "plugins": [
+  "BluetoothLe",
+  "Filesystem",
+  "Share"
+ ],
+ "files": [
+  {
+   "path": "algorithms/ahrs.js",
+   "size": 3741,
+   "sha256": "ff457ab3f0045ba586c9cd252c18da68d4a92a57df37ded3562128da70662370"
+  },
+  {
+   "path": "algorithms/calibration.js",
+   "size": 8387,
+   "sha256": "cc40f62bce33c5f96d7308d326d1a57f4a44d9a9bf5a4489dfdc34ec7d91cb0f"
+  },
+  {
+   "path": "algorithms/math3d.js",
+   "size": 4460,
+   "sha256": "93b5e9c8e82e8a5d24fcb50945d80ff56b609b10568344f58b97d6eca4730e6d"
+  },
+  {
+   "path": "algorithms/pipeline.js",
+   "size": 1872,
+   "sha256": "d79dc05db261739513aa1cc33c3decc510872aec56c7b17dad938b584ddef733"
+  },
+  {
+   "path": "algorithms/skimetrics.js",
+   "size": 9470,
+   "sha256": "e45f441ef9addf933595d1f69667f7e498152b8388456398becc4c493e4392fc"
+  },
+  {
+   "path": "algorithms/timesync.js",
+   "size": 6608,
+   "sha256": "6479b8ae7420682ae4516aa660a1bc9aa1405def6b03a3230b0b16522fae304c"
+  },
+  {
+   "path": "css/app.css",
+   "size": 8960,
+   "sha256": "725888f3384b19d544fc07dbd3dbd4fccb8bf9bf7fb7f13bc2f4a4c3f7fe7fcd"
+  },
+  {
+   "path": "index.html",
+   "size": 6920,
+   "sha256": "b0c088fa94fa02d9aff825c29bed752d2bdbe12308f333f62062ffcfade7dc88"
+  },
+  {
+   "path": "js/app.js",
+   "size": 36222,
+   "sha256": "7e5ea43bd3b4ec85387b1280320ef8526668b524cc29df51a84fc5c976473fd3"
+  },
+  {
+   "path": "js/boot3d.js",
+   "size": 14934,
+   "sha256": "f5f4f6f797f55a64d6cb5c63c438351c76ef3fe7f78f14e9881bda1ecb8c6321"
+  },
+  {
+   "path": "js/charts.js",
+   "size": 5131,
+   "sha256": "68941441d1a6f89dfac496d7a4bc5a9ed2f4cb7f21b2e036d5248de949473d12"
+  },
+  {
+   "path": "js/device.js",
+   "size": 14021,
+   "sha256": "232a6fe5a7574e614fe383bdab5939c888f628130b1744febb23ffdf8472a4aa"
+  },
+  {
+   "path": "js/native.js",
+   "size": 94664,
+   "sha256": "3cf958505bc1a187762e824905d64793b2ab6f0bcd507499d6c34906bc5b4fb0"
+  },
+  {
+   "path": "js/recorder.js",
+   "size": 19634,
+   "sha256": "289581863c3e50a453d878d7210738f4a70cdf0af50e151e47749c80d6ea7511"
+  },
+  {
+   "path": "js/sim.js",
+   "size": 6746,
+   "sha256": "3e70dfc352fd56068fbeda17a248bf7ddf6433b054e9a93c62c2156284b5fe27"
+  },
+  {
+   "path": "models/boot-ski.glb",
+   "size": 88712,
+   "sha256": "256706b1118ed958786f5a68e571258088fe2ecfdce13a25047f9c60b4415a06"
+  },
+  {
+   "path": "protocol/protocol.js",
+   "size": 6328,
+   "sha256": "4b553ba209e47af13f4f143f399d05a28d4ac9bdea4f402d7c744da8a274d59e"
+  },
+  {
+   "path": "version.json",
+   "size": 28,
+   "sha256": "d96be889e0edad8bf88b942e426d0c0fa3c58447aa4a282895d612f16fa929e8"
+  }
+ ]
+}

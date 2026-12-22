@@ -21,6 +21,11 @@
   <main>
     <!-- LIVE -->
     <section id="tab-live" class="tab active">
+      <div class="card" id="pendingRec" hidden>
+        <h3>Niezakończone nagranie</h3>
+        <p class="fine" id="pendingText"></p>
+        <button id="btnPending" class="btn small ghost">Zapisz bez czujnika</button>
+      </div>
       <div class="card hero">
         <canvas id="boot3d" class="boot3d"></canvas>
         <div class="edge-readout">
@@ -90,6 +95,12 @@
         <p id="btSupport" class="fine"></p>
       </div>
       <div id="deviceList" class="list"></div>
+      <div class="card" id="updCard" hidden>
+        <h3>Aktualizacja aplikacji</h3>
+        <p class="fine" id="updText"></p>
+        <div class="progress" id="updBar" hidden><div class="bar"></div></div>
+        <button id="btnUpd" class="btn small primary">Sprawdź aktualizacje</button>
+      </div>
       <div class="card">
         <h3>Dziennik</h3>
         <pre id="log" class="log"></pre>

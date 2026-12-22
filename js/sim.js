@@ -1,12 +1,12 @@
 // SIMULATED sensor with the same interface as EdgeMasterDevice - for UI development
 // and demos without hardware. Everything it produces is synthetic and is labelled
 // "SYMULACJA" in the UI. Never used for hardware verification.
-import { ClockModel } from '../algorithms/timesync.js';
+import { ClockModel, hostNow } from '../algorithms/timesync.js';
 import { quat, m3 } from '../algorithms/math3d.js';
 import { ODR_HZ } from '../protocol/protocol.js';
 
 let simCount = 0;
-const EPOCH = performance.now(); // shared motion timeline: both boots ski the same turns
+const EPOCH = hostNow(); // shared motion timeline: both boots ski the same turns
 
 export class SimDevice extends EventTarget {
   constructor(side = 0) {
@@ -39,7 +39,7 @@ export class SimDevice extends EventTarget {
   get id() { return this.info.uid; }
   get otaAvailable() { return false; }
   _ev(name, detail) { this.dispatchEvent(new CustomEvent(name, { detail })); }
-  _devUs(hostMs = performance.now()) { return Math.floor((hostMs * 1000 * this.drift + this.devOffsetUs) % 2 ** 32); }
+  _devUs(hostMs = hostNow()) { return Math.floor((hostMs * 1000 * this.drift + this.devOffsetUs) % 2 ** 32); }
 
   async connect() {
     this.state = 'connected';
@@ -56,7 +56,7 @@ export class SimDevice extends EventTarget {
   }
   async syncRound() {
     for (let i = 0; i < 3; i++) {
-      const tSend = performance.now();
+      const tSend = hostNow();
       const up = 8 + Math.random() * 20, down = 8 + Math.random() * 20;
       this.clock.addPing(tSend, tSend + up + down, this._devUs(tSend + up));
     }
@@ -121,9 +121,9 @@ export class SimDevice extends EventTarget {
   _startAcq() {
     clearInterval(this.timer);
     const odrHz = ODR_HZ[0];
-    let next = performance.now();
+    let next = hostNow();
     this.timer = setInterval(() => {
-      const now = performance.now();
+      const now = hostNow();
       const batch = [];
       let tFirst = null;
       while (next <= now) {

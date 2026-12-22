@@ -1,14 +1,17 @@
 // EdgeMaster web app - UI glue. All signal processing lives in ../algorithms (UI-free).
 import { EdgeMasterDevice, errText } from './device.js';
 import { SimDevice } from './sim.js';
-import { Recorder, sessionsDb, sessionToCsv } from './recorder.js';
+import { Recorder, sessionsDb, sessionToCsv, recordingJournal } from './recorder.js';
 import { StripChart, drawSessionChart } from './charts.js';
 import { BootView } from './boot3d.js';
 import { BootProcessor, rawToUnits } from '../algorithms/pipeline.js';
+import { hostNow } from '../algorithms/timesync.js';
 import { analyzeSession, METRIC_INFO } from '../algorithms/skimetrics.js';
 import * as cal from '../algorithms/calibration.js';
 import { ODR_HZ, inspectGbl, SIDE, PRODUCT_ID } from '../protocol/protocol.js';
 
+// Set by ios-app/src/native.js inside the iPhone app; undefined in a browser.
+const native = window.EdgeMasterNative ?? null;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const sideKey = (s) => (s === SIDE.LEFT ? 'left' : s === SIDE.RIGHT ? 'right' : null);
@@ -21,7 +24,10 @@ const state = {
   recorder: new Recorder(),
   recStart: 0,
   capture: null,               // calibration capture {until, data: Map(id -> samples[])}
+  bg: null,                    // reception while the app is hidden {since, n, last, maxGap}
 };
+state.recorder.journal = recordingJournal;
+state.recorder.addEventListener('journalerror', (e) => log(`Zapis w trakcie nagrania nie powiódł się: ${errText(e.detail.error)}`));
 
 // ---------------------------------------------------------------- logging
 function log(msg) {
@@ -95,10 +101,18 @@ async function addDevice(dev) {
   state.proc.set(dev.id, new BootProcessor(dev.calibration));
   state.live.set(dev.id, { t: [], roll: [], g: [] });
   state.devices = state.devices.filter((d) => d.id !== dev.id).concat(dev);
+  // an unfinished recording of this sensor continues before new data arrives
+  let resumed = 'none';
+  try { resumed = await state.recorder.attach(dev); } catch (e) { log(`wznowienie nagrania: ${errText(e)}`); }
   // live view needs the stream; recording additionally enables flash logging
   try { await dev.startStream(0); } catch (e) { log(`stream: ${errText(e)}`); }
   renderDevices();
   updateRecordButton();
+  if (resumed === 'lost') {
+    log(`${dev.name}: czujnik był wyłączony, brakującej części nagrania już nie ma`);
+    if (state.recorder.pending) await savePending();
+  }
+  if (resumed === 'resumed') await continueRecording(dev);
 }
 
 $('#btnAdd').addEventListener('click', async () => {
@@ -124,7 +138,7 @@ $('#btnSim').addEventListener('click', async () => {
   log('Dodano symulowany czujnik (dane syntetyczne).');
 });
 $('#btSupport').textContent = EdgeMasterDevice.supported()
-  ? 'Web Bluetooth dostępny. Na iPhonie użyj przeglądarki Bluefy.'
+  ? (native ? 'Aplikacja iPhone: Bluetooth działa także przy zablokowanym ekranie.' : 'Web Bluetooth dostępny. Na iPhonie użyj przeglądarki Bluefy.')
   : 'Ta przeglądarka nie obsługuje Web Bluetooth. Na iPhonie otwórz stronę w Bluefy; na PC w Chrome/Edge.';
 
 function renderDevices() {
@@ -231,6 +245,10 @@ function setupOta(el, d) {
 // ---------------------------------------------------------------- data path
 function onPacket(dev, pkt) {
   state.recorder.onPacket(dev, pkt);
+  if (state.bg && pkt.type === 1) {
+    const now = hostNow(), b = state.bg;
+    b.n += pkt.n; b.maxGap = Math.max(b.maxGap, now - b.last); b.last = now;
+  }
   const proc = state.proc.get(dev.id);
   if (!proc) return;
   const period = 1000 / ODR_HZ[pkt.odr];
@@ -292,7 +310,7 @@ setInterval(() => {
     $('#stSamples').textContent = n;
     $('#stMissing').textContent = miss;
   }
-  if (!boots.left && !boots.right) return;
+  if ((!boots.left && !boots.right) || document.hidden) return;
   const res = analyzeSession(boots);
   if (!res.ok) return;
   $('#stTurns').textContent = res.summary.turnCount;
@@ -311,23 +329,66 @@ function updateRecordButton() {
   b.disabled = !state.recorder.active && connected.length === 0;
 }
 let recTimer = null;
+function showRecording(on) {
+  const b = $('#btnRecord');
+  clearInterval(recTimer);
+  b.classList.toggle('recording', on);
+  $('.txt', b).textContent = on ? 'STOP' : 'START';
+  $('#recBadge').hidden = !on;
+  if (!on) return;
+  recTimer = setInterval(() => {
+    const s = Math.floor((hostNow() - state.recStart) / 1000);
+    const txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    $('#recTime').textContent = txt;
+    $('#stDur').textContent = txt;
+  }, 500);
+}
+async function storeSession(session) {
+  try { processAndSummarise(session); } catch (e) { log(`Analiza sesji: ${errText(e)}`); }  // never lose raw data
+  try { await sessionsDb.save(session); } catch (e) { state.recorder.pending = true; throw e; }  // journal kept, retried
+  await state.recorder.clearJournal();
+  log(`Zapisano sesję ${session.name}: ${session.devices.map((d) => `${d.seq.length} próbek, braki ${d.missing}`).join(' | ')}`);
+}
+
+// ---- recording left over from an app that was closed without STOP
+async function savePending() {
+  if (!state.recorder.pending) return;
+  await storeSession(state.recorder.finishPending());
+  renderPending();
+}
+function renderPending(meta = null) {
+  $('#pendingRec').hidden = !meta;
+  if (meta) $('#pendingText').textContent = `Nagranie z ${new Date(meta.startedAt).toLocaleString()} nie zostało zakończone. Połącz ten sam czujnik (${meta.recs.map((r) => r.name).join(', ')}), a aplikacja pobierze brakującą część i będzie nagrywać dalej.`;
+}
+async function continueRecording(dev) {
+  renderPending();
+  state.recStart = hostNow() - (Date.now() - state.recorder.startedAt.getTime());
+  showRecording(true);
+  state.recorder.note(`recording continued with ${dev.name} (app restarted or sensor re-added)`);
+  banner('Kontynuuję przerwane nagranie – pobieram dane z czujnika…');
+  try {
+    const n = await state.recorder.backfillDevice(dev);
+    state.recorder.note(`${dev.name} back-filled ${n} samples from its log`);
+    log(`${dev.name}: kontynuuję przerwane nagranie, pobrano ${n} próbek z czujnika`);
+  } finally { banner(''); }
+}
+$('#btnPending').addEventListener('click', () => savePending().catch((e) => log(`Zapis nagrania: ${errText(e)}`)));
+state.recorder.restore().then((meta) => {
+  if (!meta) return;
+  renderPending(meta);
+  log('Znaleziono niezakończone nagranie.');
+}).catch((e) => log(`Odczyt niezakończonego nagrania: ${errText(e)}`));
+
 $('#btnRecord').addEventListener('click', async () => {
   const b = $('#btnRecord');
   b.disabled = true;
   try {
     if (!state.recorder.active) {
+      await savePending();   // START erases the sensor log, so close the old recording first
       const devs = state.devices.filter((d) => d.state === 'connected');
       await state.recorder.start(devs, { odr: 0 });
-      state.recStart = performance.now();
-      b.classList.add('recording');
-      $('.txt', b).textContent = 'STOP';
-      $('#recBadge').hidden = false;
-      recTimer = setInterval(() => {
-        const s = Math.floor((performance.now() - state.recStart) / 1000);
-        const txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-        $('#recTime').textContent = txt;
-        $('#stDur').textContent = txt;
-      }, 500);
+      state.recStart = hostNow();
+      showRecording(true);
       log(`Nagrywanie: ${devs.length} czujnik(i), logowanie do flash włączone`);
     } else {
       clearInterval(recTimer);
@@ -335,12 +396,8 @@ $('#btnRecord').addEventListener('click', async () => {
       const session = await state.recorder.stop(state.devices, {
         onProgress: (p) => log(`${p.device.name}: dosyłanie ${p.from}–${p.to}`),
       });
-      processAndSummarise(session);
-      await sessionsDb.save(session);
-      log(`Zapisano sesję ${session.name}: ${session.devices.map((d) => `${d.seq.length} próbek, braki ${d.missing}`).join(' | ')}`);
-      b.classList.remove('recording');
-      $('.txt', b).textContent = 'START';
-      $('#recBadge').hidden = true;
+      showRecording(false);
+      await storeSession(session);
       // keep live stream running for the view
       for (const d of state.devices) if (d.state === 'connected') d.startStream(0).catch(() => {});
     }
@@ -440,6 +497,10 @@ async function openSession(id) {
 async function exportCsv(session, processed) {
   const csv = sessionToCsv(session, processed);
   const name = `edgemaster_${session.startedAt.replace(/[:.]/g, '-')}.csv`;
+  if (native) {
+    try { await native.shareText(name, csv); } catch (e) { if (!/cancel/i.test(errText(e))) log(`Eksport CSV: ${errText(e)}`); }
+    return;
+  }
   const file = new File([csv], name, { type: 'text/csv' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch { /* fall back */ }
@@ -587,10 +648,21 @@ function evaluateStep(step, devs, data, panel) {
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') {
     state.recorder.note('app hidden (screen locked / background)');
-    if (state.recorder.active) log('Ekran zablokowany/aplikacja w tle – czujniki buforują dane we flash.');
+    const now = hostNow();
+    state.bg = { since: now, n: 0, last: now, maxGap: 0 };
+    state.recorder.flush();
+    if (state.recorder.active) log(native ? 'Aplikacja w tle – odbieram dane dalej.' : 'Ekran zablokowany/aplikacja w tle – czujniki buforują dane we flash.');
     return;
   }
+  const b = state.bg;
+  state.bg = null;
   if (!state.recorder.active) return;
+  if (b) {
+    const now = hostNow();
+    const txt = `${b.n} samples received live in ${((now - b.since) / 1000).toFixed(0)} s hidden, longest pause ${(Math.max(b.maxGap, now - b.last) / 1000).toFixed(1)} s`;
+    state.recorder.note(txt);
+    log(`W tle: ${b.n} próbek na żywo w ${((now - b.since) / 1000).toFixed(0)} s, najdłuższa przerwa ${(Math.max(b.maxGap, now - b.last) / 1000).toFixed(1)} s`);
+  }
   state.recorder.note(`app visible (sensors: ${state.devices.map((d) => `${d.name} ${d.state}`).join(', ')})`);
   banner('Wznowiono – uzupełniam dane z buforów czujników…');
   for (const d of state.devices) {
@@ -605,6 +677,52 @@ document.addEventListener('visibilitychange', async () => {
   banner('');
 });
 
-if (!window.isSecureContext) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22a';  // bump on changes: confirms the phone loaded the new code
-log(`EdgeMaster web app gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
+// ---------------------------------------------------------------- app update (iPhone app only)
+if (native?.update) {
+  const upd = native.update, text = $('#updText'), btn = $('#btnUpd'), bar = $('#updBar');
+  let found = null, busy = false, lastCheck = 0, cur = '?';
+  $('#updCard').hidden = false;
+  const check = async (manual) => {
+    if (busy) return;
+    busy = true;
+    lastCheck = Date.now();
+    try {
+      cur = (await upd.current()).id;
+      if (manual) text.textContent = 'Sprawdzam…';
+      const r = await upd.check();
+      found = r.available && !r.needsIpa ? r : null;
+      text.textContent = !r.available ? `Masz najnowszą wersję (${cur}).`
+        : r.needsIpa ? `Wersja ${r.id} wymaga ponownej instalacji z komputera (Sideloadly).`
+          : `Dostępna wersja ${r.id}${r.note ? `: ${r.note}` : ''}. Obecna: ${cur}.`;
+      btn.textContent = found ? 'Pobierz i włącz' : 'Sprawdź aktualizacje';
+      if (found && !manual) { log(`Dostępna nowa wersja aplikacji ${r.id} (karta Czujniki).`); if (!state.recorder.active) banner('Dostępna nowa wersja aplikacji – karta „Czujniki”.'); }
+    } catch (e) {
+      text.textContent = `Obecna wersja: ${cur}. ${manual ? `Nie udało się sprawdzić: ${errText(e)}` : 'Brak połączenia z internetem.'}`;
+    } finally { busy = false; }
+  };
+  btn.addEventListener('click', async () => {
+    if (!found) { await check(true); return; }
+    if (state.recorder.active) { alert('Najpierw zakończ nagrywanie (STOP).'); return; }
+    if (busy) return;
+    busy = true; btn.disabled = true; bar.hidden = false;
+    try {
+      text.textContent = 'Pobieram…';
+      // the page is about to reload: release the sensors, otherwise they stay connected and invisible
+      for (const d of state.devices) await d.disconnect().catch(() => {});
+      await upd.install(found.manifest, (p) => { $('.bar', bar).style.width = `${(p * 100).toFixed(0)}%`; });
+    } catch (e) {
+      text.textContent = `Aktualizacja nieudana: ${errText(e)}. Dotychczasowa wersja działa dalej.`;
+      log(`Aktualizacja aplikacji: ${errText(e)}`);
+    } finally { busy = false; btn.disabled = false; bar.hidden = true; }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastCheck > 600000) check(false); });
+  check(false);
+}
+if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
+const APP_BUILD = '2026-12-22c';  // bump on changes: confirms the phone loaded the new code
+log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
+// Last line on purpose: a downloaded version becomes permanent only if the script got this far.
+native?.update?.booted().then((r) => {
+  if (r === 'updated') log(`Aktualizacja do ${APP_BUILD} zakończona.`);
+  if (r === 'failed') log('Nowa wersja nie uruchomiła się – przywrócono poprzednią.');
+}).catch((e) => log(`Zatwierdzenie aktualizacji: ${errText(e)}`));

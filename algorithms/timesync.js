@@ -7,6 +7,15 @@
 // Device timestamps of IMU samples are then mapped to the host timeline with the inverse
 // model, so both boots share one time axis.
 
+const W32 = 2 ** 32;
+const HOST_EPOCH_MS = Date.UTC(2026, 0, 1);
+/** Host clock (ms) for everything that is compared with sensor time. Based on the wall clock
+ *  because performance.now() may stop while the phone sleeps and restarts at 0 when the app is
+ *  reloaded; a recording has to survive both. */
+export const hostNow = () => Date.now() - HOST_EPOCH_MS;
+/** The value congruent to v32 (u32 counter) that lies closest to `expected`. */
+export const unwrapNear = (v32, expected) => v32 + W32 * Math.round((expected - v32) / W32);
+
 export class ClockModel {
   constructor() {
     this.rounds = [];      // {host, dev, rtt} - best ping of each round
@@ -14,20 +23,38 @@ export class ClockModel {
     this.a = 0;
     this.b = 1;
     this.valid = false;
-    this.wrapBase = 0;     // device clock is u32 microseconds -> unwrap
-    this.lastDev = null;
+    this.last = null;      // {dev, host} of the previous ping, both us, dev unwrapped
   }
 
-  unwrap(dev32) {
-    if (this.lastDev !== null && dev32 < this.lastDev && this.lastDev - dev32 > 2 ** 31) this.wrapBase += 2 ** 32;
-    this.lastDev = dev32;
-    return this.wrapBase + dev32;
+  /** Plain object for the recording journal / clock restored from it. */
+  toJSON() { return { rounds: this.rounds.map((r) => ({ ...r })), last: this.last }; }
+  static from(o) {
+    const c = new ClockModel();
+    c.rounds = (o?.rounds ?? []).map((r) => ({ ...r }));
+    c.last = o?.last ?? null;
+    if (c.rounds.length) c.fit();
+    return c;
+  }
+  /** Continues this model with the rounds of a newer one of the same sensor (app restarted). */
+  absorb(newer) {
+    for (const r of newer.rounds) this.rounds.push({ ...r, dev: this.unwrap(((r.dev % W32) + W32) % W32, r.host) });
+    while (this.rounds.length > 60) this.rounds.shift();
+    if (this.rounds.length) this.fit();
   }
 
-  /** host times in ms (performance.now()), device in us (u32). */
+  /** The device clock is u32 us and wraps every 71.6 min. The host time elapsed since the last
+   *  ping tells how many wraps happened, however long the pause was (locked phone). */
+  unwrap(dev32, hostUs) {
+    const dev = this.last ? unwrapNear(dev32, this.last.dev + (hostUs - this.last.host)) : dev32;
+    this.last = { dev, host: hostUs };
+    return dev;
+  }
+
+  /** host times in ms (hostNow()), device in us (u32). */
   addPing(tSendMs, tRecvMs, devUs32) {
-    const dev = this.unwrap(devUs32);
-    this.current.push({ host: ((tSendMs + tRecvMs) / 2) * 1000, dev, rtt: tRecvMs - tSendMs });
+    if (tRecvMs < tSendMs) return;   // wall clock stepped back during the exchange
+    const host = ((tSendMs + tRecvMs) / 2) * 1000;
+    this.current.push({ host, dev: this.unwrap(devUs32, host), rtt: tRecvMs - tSendMs });
   }
 
   endRound() {
