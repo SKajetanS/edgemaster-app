@@ -86,6 +86,10 @@ export class SampleStore {
   }
 }
 
+/** Back-fill is requested in pieces of this many samples so that other commands (STOP, clock
+ *  sync) get their turn in between. */
+const BACKFILL_CHUNK = 4000;
+
 /** Per-device recording state. */
 export class DeviceRecording {
   constructor(device) {
@@ -281,16 +285,21 @@ export class Recorder extends EventTarget {
     const total = missing();
     if (!total) return 0;
     this.backfilling = true;
+    const start = rec.bfCount;
     try {
       // Repeat while it helps: a range can be cut short by a weak link. What stays missing after
       // a pass without any gain is no longer in the sensor.
       for (let left = total; left > 0 && device.state === 'connected';) {
-        for (const [from, to] of rec.store.gaps(rec.firstSeq, hi)) {
-          const before = rec.bfCount;
-          await this._fetchRange(device, rec, from, to, () => onProgress({ device, got: Math.min(total, total - left + rec.bfCount - before), total }));
-        }
+        let error = null;
+        try {
+          for (const [from, to] of rec.store.gaps(rec.firstSeq, hi)) {
+            for (let a = from; a <= to && device.state === 'connected'; a += BACKFILL_CHUNK) {
+              await this._fetchRange(device, rec, a, Math.min(to, a + BACKFILL_CHUNK - 1), () => onProgress({ device, got: Math.min(total, rec.bfCount - start), total }));
+            }
+          }
+        } catch (e) { error = e; }      // e.g. one lost answer: go on with what is still missing
         const now = missing();
-        if (now >= left) break;
+        if (now >= left) { if (error) throw error; break; }
         left = now;
       }
     } finally {
@@ -304,18 +313,27 @@ export class Recorder extends EventTarget {
   async _fetchRange(device, rec, from, to, tick) {
     const QUIET_MS = 2500;
     let done = false;
-    const h = (e) => { if (e.detail.ev === EVT.BACKFILL_DONE) done = true; };
+    // the event names the end of its range: a late one of the previous range must not count
+    const h = ({ detail: { ev, payload: p } }) => {
+      if (ev === EVT.BACKFILL_DONE && new DataView(p.buffer, p.byteOffset).getUint32(0, true) === to) done = true;
+    };
     device.addEventListener('event', h);
+    let release;
+    const hold = new Promise((r) => { release = r; });
     try {
       rec.bfHigh = -1;
-      await device.backfill(from, to);
+      await device.backfill(from, to, hold);
       let last = hostNow(), seen = rec.bfCount;
       while (!done && rec.bfHigh < to && device.state === 'connected') {
         await new Promise((r) => setTimeout(r, 100));
         if (rec.bfCount !== seen) { seen = rec.bfCount; last = hostNow(); tick(); }
         else if (hostNow() - last > QUIET_MS) break;
       }
-    } finally { device.removeEventListener('event', h); }
+    } finally {
+      device.removeEventListener('event', h);
+      device.hold = null;
+      release();
+    }
   }
 
   async stop(devices, { onProgress } = {}) {

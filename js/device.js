@@ -4,6 +4,7 @@
 import * as P from '../protocol/protocol.js';
 import { ClockModel, hostNow } from '../algorithms/timesync.js';
 
+const GATT_TIMEOUT_MS = 20000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Readable text for any thrown value: Bluefy/WebKit sometimes reject with plain strings
  *  or objects without .message (seen as "undefined" in the log on iPhone, 2026-12-18). */
@@ -64,6 +65,8 @@ export class EdgeMasterDevice extends EventTarget {
     this.seq = 0;
     this.pending = new Map();
     this.gattQueue = Promise.resolve();   // Web Bluetooth allows one GATT op at a time
+    this.hold = null;                     // promise: no GATT operations until it settles (see backfill)
+    this._newLink();
     this.clock = new ClockModel();
     this.syncTimer = null;
     this.reconnectAttempt = 0;
@@ -84,8 +87,29 @@ export class EdgeMasterDevice extends EventTarget {
   }
   _log(msg) { this.dispatchEvent(new CustomEvent('log', { detail: { msg: `[${this.name}] ${msg}` } })); }
 
+  /** Everything started on the previous link fails now. */
+  _newLink() {
+    this._linkLost?.(new Error('disconnected'));
+    this.link = new Promise((_, reject) => { this._linkLost = reject; });
+    this.link.catch(() => {});
+    this.gattQueue = Promise.resolve();
+  }
+  /** Runs one GATT operation at a time. Always settles: an operation that was running or queued
+   *  when the link dropped may never be answered by the platform (iPhone, 2026-12-22: STOP was
+   *  stuck behind one until it was pressed again). */
   _gatt(fn) {
-    const p = this.gattQueue.then(fn, fn);
+    const link = this.link;
+    const run = async () => {
+      let timer;
+      try {
+        await Promise.race([this.hold, link]);
+        return await Promise.race([
+          Promise.resolve().then(() => (link === this.link ? fn() : link)), link,
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('brak odpowiedzi czujnika')), GATT_TIMEOUT_MS); }),
+        ]);
+      } finally { clearTimeout(timer); }
+    };
+    const p = this.gattQueue.then(run);
     this.gattQueue = p.catch(() => {});
     return p;
   }
@@ -164,7 +188,7 @@ export class EdgeMasterDevice extends EventTarget {
     clearInterval(this.syncTimer);
     for (const [, p] of this.pending) p.reject(new Error('disconnected'));
     this.pending.clear();
-    this.gattQueue = Promise.resolve();
+    this._newLink();
     if (!this.wantConnected) { this._setState('disconnected'); return; }
     this._setState('reconnecting');
     if (this._reconnecting) return;    // the loop below is already running and will retry
@@ -212,24 +236,28 @@ export class EdgeMasterDevice extends EventTarget {
   }
 
   /** Sends a command and waits for its response. Throws on non-OK status unless allowFail. */
-  async cmd(op, payload = new Uint8Array(0), { timeout = 4000, allowFail = false } = {}) {
+  async cmd(op, payload = new Uint8Array(0), { timeout = 4000, allowFail = false, onSend = null } = {}) {
     if (!this.chars.control) throw new Error('not connected');
     this.seq = (this.seq + 1) & 0xff;
     const seq = this.seq;
     const key = (op << 8) | seq;
-    const res = new Promise((resolve, reject) => {
-      this.pending.set(key, { resolve, reject });
-      setTimeout(() => {
-        if (this.pending.delete(key)) reject(new Error(`timeout op 0x${op.toString(16)}`));
-      }, timeout);
-    });
+    const res = new Promise((resolve, reject) => this.pending.set(key, { resolve, reject }));
     res.catch(() => {});   // the link may drop while the write below is still pending
-    let tSend = 0;
-    await this._gatt(() => {
-      tSend = hostNow();
-      return writeRsp(this.chars.control, P.encodeCommand(op, seq, payload));
-    });
-    const r = await res;
+    let tSend = 0, timer, r;
+    try {
+      await this._gatt(() => {
+        tSend = hostNow();
+        onSend?.();
+        return writeRsp(this.chars.control, P.encodeCommand(op, seq, payload));
+      });
+      // counted from here: the command may have waited in the queue for a while
+      timer = setTimeout(() => {
+        const p = this.pending.get(key);
+        this.pending.delete(key);
+        p?.reject(new Error(`timeout op 0x${op.toString(16)}`));
+      }, timeout);
+      r = await res;
+    } finally { clearTimeout(timer); this.pending.delete(key); }
     r.tSend = tSend;
     if (r.status !== 0 && !allowFail) throw new Error(`command 0x${op.toString(16)} failed: ${P.STATUS_CODE[r.status] ?? r.status}`);
     return r;
@@ -244,7 +272,10 @@ export class EdgeMasterDevice extends EventTarget {
   logStart() { return this.cmd(P.CMD.LOG_START); }
   logStop() { return this.cmd(P.CMD.LOG_STOP); }
   logErase() { return this.cmd(P.CMD.LOG_ERASE); }
-  backfill(from, to) { return this.cmd(P.CMD.BACKFILL, P.u32(from, to)); }
+  /** `hold`: promise that settles when the range has arrived. Until then nothing else is written:
+   *  firmware up to 0.1.3 can lose the answer to a write while its transmit buffers are full of
+   *  back-fill data, and iOS drops the link 30 s later. */
+  backfill(from, to, hold = null) { return this.cmd(P.CMD.BACKFILL, P.u32(from, to), { onSend: () => { this.hold = hold; } }); }
   identify(seconds = 4) { return this.cmd(P.CMD.IDENTIFY, new Uint8Array([seconds])); }
   async setSide(side) { await this.cmd(P.CMD.SET_SIDE, new Uint8Array([side])); this.side = side; if (this.info) this.info.side = side; }
   setAntenna(ext) { return this.cmd(P.CMD.SET_ANTENNA, new Uint8Array([ext ? 1 : 0])); }
@@ -284,7 +315,12 @@ export class EdgeMasterDevice extends EventTarget {
 
   _startSyncLoop() {
     clearInterval(this.syncTimer);
-    const run = () => this.syncRound().catch((e) => this._log(`sync: ${errText(e)}`));
+    let busy = false;
+    const run = async () => {
+      if (busy) return;
+      busy = true;
+      try { await this.syncRound(); } catch (e) { this._log(`sync: ${errText(e)}`); } finally { busy = false; }
+    };
     run();
     this.syncTimer = setInterval(run, 10000);
   }

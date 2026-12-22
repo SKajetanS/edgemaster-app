@@ -157,7 +157,7 @@ export class SimDevice extends EventTarget {
       if (p.seq + p.n - 1 < from || p.seq > to) continue;
       this._ev('packet', { pkt: { ...p, type: 2 } });
     }
-    setTimeout(() => this._ev('event', { kind: 'evt', ev: 2, payload: new Uint8Array(8) }), 50);
+    setTimeout(() => this._ev('event', { kind: 'evt', ev: 2, payload: new Uint8Array(new Uint32Array([to, to]).buffer) }), 50);
   }
   async identify() {}
   async setSide(s) { this.side = s; this.info.side = s; }

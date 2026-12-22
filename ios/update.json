@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22d-fe9f5bf",
- "note": "szybsze pobieranie danych z czujnika, pasek postepu, laczenie po wylaczeniu Bluetooth",
+ "id": "2026-12-22e-8948f88",
+ "note": "STOP nie zawiesza sie po zerwaniu polaczenia",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -49,8 +49,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 36636,
-   "sha256": "142fc992aa65a19a30b42d4f343b8aadcc672ac06fa9e954e771c4062f6af0bf"
+   "size": 36845,
+   "sha256": "09f0c91f58e89beb09bacd63265cdaf534e8ed202e000280a515342ac6349c40"
   },
   {
    "path": "js/boot3d.js",
@@ -64,8 +64,8 @@
   },
   {
    "path": "js/device.js",
-   "size": 14021,
-   "sha256": "232a6fe5a7574e614fe383bdab5939c888f628130b1744febb23ffdf8472a4aa"
+   "size": 15805,
+   "sha256": "3651eb101a8822d2c9241e0cccda385a17fc3f0674c8946fe78c93e3ada34b9e"
   },
   {
    "path": "js/native.js",
@@ -74,13 +74,13 @@
   },
   {
    "path": "js/recorder.js",
-   "size": 20894,
-   "sha256": "6cb3c0078a3f1ca72f2188562ec36babb20e3b8a2e1ac86b67606764b6f2a15b"
+   "size": 21669,
+   "sha256": "8ae5b89d0ed9ec9f2efe7de6177d3018bb599d73a2aa510ba9dead26db9a9ac5"
   },
   {
    "path": "js/sim.js",
-   "size": 6746,
-   "sha256": "3e70dfc352fd56068fbeda17a248bf7ddf6433b054e9a93c62c2156284b5fe27"
+   "size": 6777,
+   "sha256": "e209fd1c85cf32cf7b7a07ba3d5c84d6f71c2281248217be219ae4116d4a4856"
   },
   {
    "path": "models/boot-ski.glb",
@@ -95,7 +95,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "c7456a561b6f314ec65bb888d34d8f16181175249e5df81dc12f9a0ae85b8665"
+   "sha256": "22c2da6cbe260f6be2b17e5d5ccb47bf4039c343fb6fdc9a26d4498390dc8b09"
   }
  ]
 }

@@ -336,6 +336,7 @@ setInterval(() => {
 // ---------------------------------------------------------------- recording
 function updateRecordButton() {
   const b = $('#btnRecord');
+  if (state.recBusy) { b.disabled = true; return; }   // START/STOP in progress
   const connected = state.devices.filter((d) => d.state === 'connected' || d.state === 'reconnecting');
   b.disabled = !state.recorder.active && connected.length === 0;
 }
@@ -388,6 +389,8 @@ state.recorder.restore().then((meta) => {
 
 $('#btnRecord').addEventListener('click', async () => {
   const b = $('#btnRecord');
+  if (state.recBusy) return;
+  state.recBusy = true;
   b.disabled = true;
   try {
     if (!state.recorder.active) {
@@ -413,8 +416,8 @@ $('#btnRecord').addEventListener('click', async () => {
   } catch (e) {
     log(`Nagrywanie: ${errText(e)}`);
   } finally {
+    state.recBusy = false;
     updateRecordButton();
-    b.disabled = false;
   }
 });
 
@@ -665,6 +668,7 @@ document.addEventListener('visibilitychange', async () => {
   }
   const b = state.bg;
   state.bg = null;
+  if (state.recBusy) return;     // STOP already fetches what is missing
   if (!state.recorder.active) return;
   if (b) {
     const now = hostNow();
@@ -726,7 +730,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22d';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22e';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {
