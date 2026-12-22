@@ -1,7 +1,7 @@
 // Session recording: collects samples of both boots by sequence number, detects gaps,
 // back-fills them from the sensors' RAM/flash buffers, maps device time to a common
 // host timeline and stores finished sessions in IndexedDB.
-import { ACC_LSB_G, GYR_LSB_DPS, ODR_HZ, PKT, PKT_FLAG, STATE } from '../protocol/protocol.js';
+import { ACC_LSB_G, GYR_LSB_DPS, ODR_HZ, PKT, PKT_FLAG, STATE, EVT } from '../protocol/protocol.js';
 import { ClockModel, fitSampleClock, hostNow, unwrapNear } from '../algorithms/timesync.js';
 
 /** Where a recorded sample came from (diagnostics of the lock-screen / background path).
@@ -96,6 +96,8 @@ export class DeviceRecording {
     this.overruns = 0;
     this.first = null;         // {seq, t} of the first packet (t: unwrapped device us)
     this.ref = null;           // {seq, t} of the newest packet
+    this.bfCount = 0;          // back-filled samples received, highest seq of the current request
+    this.bfHigh = -1;
     this._meta = null;
     this._clock = null;
   }
@@ -134,6 +136,7 @@ export class DeviceRecording {
     if (this.firstSeq !== null && pkt.seq + pkt.n <= this.firstSeq) return; // before the session
     this.odr = pkt.odr;
     if (pkt.flags & 1) this.overruns++;
+    if (pkt.type === PKT.BACKFILL) { this.bfCount += pkt.n; this.bfHigh = Math.max(this.bfHigh, pkt.seq + pkt.n - 1); }
     const t0 = this._unwrap(pkt.t0, pkt.seq);
     const period = this.periodUs;
     const src = pkt.type === PKT.BACKFILL ? SRC.BACKFILL : (pkt.flags & PKT_FLAG.DELAYED ? SRC.DELAYED : SRC.LIVE);
@@ -274,27 +277,45 @@ export class Recorder extends EventTarget {
   async _backfill(device, rec, { upTo = null, onProgress = () => {} }) {
     const st = await device.refreshStatus();
     const hi = upTo ?? Math.max(rec.store.maxSeq, st.nextSeq - 1);
-    const gaps = rec.store.gaps(rec.firstSeq, hi);
-    let total = 0;
-    for (const [a, b] of gaps) total += b - a + 1;
+    const missing = () => rec.store.gaps(rec.firstSeq, hi).reduce((s, [x, y]) => s + y - x + 1, 0);
+    const total = missing();
     if (!total) return 0;
     this.backfilling = true;
     try {
-      for (const [a, b] of gaps) {
-        // wait for BACKFILL_DONE (or timeout scaled to range size)
-        const done = new Promise((resolve) => {
-          const h = (e) => { if (e.detail.ev === 2) { device.removeEventListener('event', h); resolve(); } };
-          device.addEventListener('event', h);
-          setTimeout(() => { device.removeEventListener('event', h); resolve(); }, 5000 + (b - a) * 2);
-        });
-        await device.backfill(a, b);
-        await done;
-        onProgress({ device, from: a, to: b, total });
+      // Repeat while it helps: a range can be cut short by a weak link. What stays missing after
+      // a pass without any gain is no longer in the sensor.
+      for (let left = total; left > 0 && device.state === 'connected';) {
+        for (const [from, to] of rec.store.gaps(rec.firstSeq, hi)) {
+          const before = rec.bfCount;
+          await this._fetchRange(device, rec, from, to, () => onProgress({ device, got: Math.min(total, total - left + rec.bfCount - before), total }));
+        }
+        const now = missing();
+        if (now >= left) break;
+        left = now;
       }
     } finally {
       this.backfilling = false;
     }
-    return total;
+    return total - missing();
+  }
+  /** Requests one range and waits until it has arrived. The sensor's BACKFILL_DONE event alone is
+   *  not enough: it is a notification without acknowledgement and gets lost when the sensor's
+   *  transmit buffers are full, which is likely right after a back-fill. */
+  async _fetchRange(device, rec, from, to, tick) {
+    const QUIET_MS = 2500;
+    let done = false;
+    const h = (e) => { if (e.detail.ev === EVT.BACKFILL_DONE) done = true; };
+    device.addEventListener('event', h);
+    try {
+      rec.bfHigh = -1;
+      await device.backfill(from, to);
+      let last = hostNow(), seen = rec.bfCount;
+      while (!done && rec.bfHigh < to && device.state === 'connected') {
+        await new Promise((r) => setTimeout(r, 100));
+        if (rec.bfCount !== seen) { seen = rec.bfCount; last = hostNow(); tick(); }
+        else if (hostNow() - last > QUIET_MS) break;
+      }
+    } finally { device.removeEventListener('event', h); }
   }
 
   async stop(devices, { onProgress } = {}) {

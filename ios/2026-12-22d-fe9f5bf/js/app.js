@@ -280,15 +280,26 @@ function onPacket(dev, pkt) {
   }
 }
 
+/** Fetches everything the phone missed from the sensor, with progress and duration. */
+async function fillFromSensor(dev, why) {
+  const t0 = hostNow();
+  const show = (p) => banner(`${dev.name}: pobieram dane z czujnika… ${p}%`);
+  try {
+    const n = await state.recorder.backfillDevice(dev, { onProgress: (p) => show(Math.floor((100 * p.got) / p.total)) });
+    const s = ((hostNow() - t0) / 1000).toFixed(1);
+    state.recorder.note(`${dev.name} back-filled ${n} samples in ${s} s ${why}`);
+    if (n) log(`${dev.name}: pobrano ${n} próbek z czujnika w ${s} s`);
+    return n;
+  } finally { banner(''); }
+}
+
 async function onReconnected(dev) {
   log(`${dev.name}: połączono ponownie`);
   state.recorder.note(`${dev.name} reconnected`);
   try {
     await dev.startStream(0);
     if (state.recorder.active) {
-      const n = await state.recorder.backfillDevice(dev);
-      state.recorder.note(`${dev.name} back-filled ${n} samples after reconnect`);
-      if (n) log(`${dev.name}: uzupełniono ${n} próbek z bufora czujnika`);
+      await fillFromSensor(dev, 'after reconnect');
     }
   } catch (e) { log(`${dev.name}: ${errText(e)}`); }
 }
@@ -365,12 +376,8 @@ async function continueRecording(dev) {
   state.recStart = hostNow() - (Date.now() - state.recorder.startedAt.getTime());
   showRecording(true);
   state.recorder.note(`recording continued with ${dev.name} (app restarted or sensor re-added)`);
-  banner('Kontynuuję przerwane nagranie – pobieram dane z czujnika…');
-  try {
-    const n = await state.recorder.backfillDevice(dev);
-    state.recorder.note(`${dev.name} back-filled ${n} samples from its log`);
-    log(`${dev.name}: kontynuuję przerwane nagranie, pobrano ${n} próbek z czujnika`);
-  } finally { banner(''); }
+  log(`${dev.name}: kontynuuję przerwane nagranie`);
+  await fillFromSensor(dev, 'after app restart or re-adding');
 }
 $('#btnPending').addEventListener('click', () => savePending().catch((e) => log(`Zapis nagrania: ${errText(e)}`)));
 state.recorder.restore().then((meta) => {
@@ -391,10 +398,12 @@ $('#btnRecord').addEventListener('click', async () => {
       showRecording(true);
       log(`Nagrywanie: ${devs.length} czujnik(i), logowanie do flash włączone`);
     } else {
+      const off = [...state.recorder.recs.values()].filter((r) => r.device?.state !== 'connected').map((r) => r.meta.name);
+      if (off.length && !confirm(`${off.join(', ')}: brak połączenia. Dane z ostatniej przerwy są jeszcze w czujniku i przepadną, jeśli zakończysz teraz. Zakończyć mimo to?`)) return;
       clearInterval(recTimer);
       $('.txt', b).textContent = 'ZAPIS…';
       const session = await state.recorder.stop(state.devices, {
-        onProgress: (p) => log(`${p.device.name}: dosyłanie ${p.from}–${p.to}`),
+        onProgress: (p) => { $('.txt', b).textContent = `ZAPIS ${Math.floor((100 * p.got) / p.total)}%`; },
       });
       showRecording(false);
       await storeSession(session);
@@ -669,9 +678,7 @@ document.addEventListener('visibilitychange', async () => {
     if (d.state !== 'connected') continue;
     try {
       await d.startStream(0);
-      const n = await state.recorder.backfillDevice(d);
-      state.recorder.note(`${d.name} back-filled ${n} samples after returning from background`);
-      log(`${d.name}: po powrocie z tła uzupełniono ${n} próbek`);
+      await fillFromSensor(d, 'after returning from background');
     } catch (e) { log(`${d.name}: ${errText(e)}`); }
   }
   banner('');
@@ -719,7 +726,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22c';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22d';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

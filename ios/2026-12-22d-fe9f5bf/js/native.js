@@ -2308,17 +2308,40 @@
       return this;
     }
   };
+  var radio = { on: true, waiting: [], gatts: /* @__PURE__ */ new Set() };
+  function radioChanged(on) {
+    radio.on = on;
+    if (on) {
+      for (const f2 of radio.waiting.splice(0)) f2();
+      return;
+    }
+    for (const g of radio.gatts) {
+      g._abort?.(named("NetworkError", "Bluetooth wy\u0142\u0105czony w telefonie"));
+      g._closed();
+    }
+  }
+  var radioOn = () => radio.on ? Promise.resolve() : new Promise((r) => radio.waiting.push(r));
   var Gatt = class {
     constructor(device) {
       this.device = device;
       this.connected = false;
       this.seen = false;
       this.attempt = 0;
+      radio.gatts.add(this);
     }
     async connect() {
       if (this.connected) return this;
       const id = this.device.id, attempt = ++this.attempt;
-      await BleClient.connect(id, () => this._closed(), { timeout: this.seen ? RECONNECT_MS : FIRST_CONNECT_MS });
+      await radioOn();
+      if (attempt !== this.attempt) throw named("AbortError", "po\u0142\u0105czenie anulowane");
+      const switchedOff = new Promise((_, reject) => {
+        this._abort = reject;
+      });
+      try {
+        await Promise.race([BleClient.connect(id, () => this._closed(), { timeout: this.seen ? RECONNECT_MS : FIRST_CONNECT_MS }), switchedOff]);
+      } finally {
+        this._abort = null;
+      }
       if (attempt !== this.attempt) {
         await BleClient.disconnect(id).catch(() => {
         });
@@ -2369,6 +2392,7 @@
   async function init() {
     BleClient.disableQueue();
     await BleClient.initialize();
+    await BleClient.startEnabledNotifications(radioChanged);
     await BleClient.setDisplayStrings({ scanning: "Szukam czujnik\xF3w\u2026", cancel: "Anuluj", availableDevices: "Wybierz czujnik", noDeviceFound: "Nie znaleziono czujnika" });
   }
   var devices = /* @__PURE__ */ new Map();

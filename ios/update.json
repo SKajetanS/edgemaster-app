@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22c-1ebafa4",
- "note": "aktualizacje bez komputera",
+ "id": "2026-12-22d-fe9f5bf",
+ "note": "szybsze pobieranie danych z czujnika, pasek postepu, laczenie po wylaczeniu Bluetooth",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -49,8 +49,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 36222,
-   "sha256": "7e5ea43bd3b4ec85387b1280320ef8526668b524cc29df51a84fc5c976473fd3"
+   "size": 36636,
+   "sha256": "142fc992aa65a19a30b42d4f343b8aadcc672ac06fa9e954e771c4062f6af0bf"
   },
   {
    "path": "js/boot3d.js",
@@ -69,13 +69,13 @@
   },
   {
    "path": "js/native.js",
-   "size": 94664,
-   "sha256": "3cf958505bc1a187762e824905d64793b2ab6f0bcd507499d6c34906bc5b4fb0"
+   "size": 95524,
+   "sha256": "7f9391299fb72f18eddca3b2283565c073f5a389422db7b45a600b43a7f443a6"
   },
   {
    "path": "js/recorder.js",
-   "size": 19634,
-   "sha256": "289581863c3e50a453d878d7210738f4a70cdf0af50e151e47749c80d6ea7511"
+   "size": 20894,
+   "sha256": "6cb3c0078a3f1ca72f2188562ec36babb20e3b8a2e1ac86b67606764b6f2a15b"
   },
   {
    "path": "js/sim.js",
@@ -95,7 +95,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "d96be889e0edad8bf88b942e426d0c0fa3c58447aa4a282895d612f16fa929e8"
+   "sha256": "c7456a561b6f314ec65bb888d34d8f16181175249e5df81dc12f9a0ae85b8665"
   }
  ]
 }
