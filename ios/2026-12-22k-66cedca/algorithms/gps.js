@@ -20,7 +20,7 @@ export function cleanTrack(fixes) {
   for (const f of fixes) {
     if (!Number.isFinite(f.lat) || !Number.isFinite(f.lon) || !(f.acc > 0 && f.acc <= MAX_ACC)) continue;
     o ??= f;
-    const p = { t: f.t, x: (f.lon - o.lon) * RAD * EARTH * Math.cos(o.lat * RAD), y: (f.lat - o.lat) * RAD * EARTH, alt: Number.isFinite(f.alt) ? f.alt : null, v: Number.isFinite(f.speed) && f.speed >= 0 ? f.speed : null };
+    const p = { t: f.t, x: (f.lon - o.lon) * RAD * EARTH * Math.cos(o.lat * RAD), y: (f.lat - o.lat) * RAD * EARTH, acc: f.acc, alt: Number.isFinite(f.alt) ? f.alt : null, v: Number.isFinite(f.speed) && f.speed >= 0 ? f.speed : null };
     const q = out[out.length - 1];
     if (q) {
       const dt = (p.t - q.t) / 1000;
@@ -86,12 +86,12 @@ export function segments(g) {
 
 /** @param {object[]} fixes  session.gps */
 export function analyzeTrack(fixes) {
-  const pts = resampleTrack(cleanTrack(fixes ?? []));
+  const clean = cleanTrack(fixes ?? []), pts = resampleTrack(clean);
   if (pts.length < 5) return null;
   const segs = segments(pts), runs = segs.filter((s) => s.kind === 'run');
   const sum = (k) => runs.reduce((s, r) => s + r[k], 0);
   return {
-    pts, segs, runs,
+    fixes: clean, pts, segs, runs,
     maxSpeed: Math.max(...(runs.length ? runs.map((r) => r.maxSpeed) : pts.filter((p) => p.ok).map((p) => p.v)), 0),
     dist: sum('dist'), drop: sum('drop'),
   };

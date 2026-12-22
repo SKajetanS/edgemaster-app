@@ -13,10 +13,11 @@ const stepOf = (v) => EDGE_STEPS.reduce((k, s, i) => (v >= s.from ? i : k), 0);
 
 /**
  * @param {object[]} pts   analyzeTrack().pts
- * @param {object} o  kind(i): 'run'|'lift'|'rest', edge(i): degrees | null, from/to: part to show, mark: index
- * @returns {(x:number, y:number) => number|null}  nearest point to a position in CSS pixels
+ * @param {object} o  kind(i): 'run'|'lift'|'rest', edge(i): degrees | null, from/to: part to show
+ * @returns {{near:(x:number, y:number) => number|null, at:(i:number) => [number, number]|null}}
+ *   near: point closest to a position in CSS pixels; at: where point i is drawn (null: not shown)
  */
-export function drawTrack(canvas, pts, { kind, edge, from = 0, to = pts.length - 1, mark = null }) {
+export function drawTrack(canvas, pts, { kind, edge, from = 0, to = pts.length - 1 }) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
@@ -51,7 +52,6 @@ export function drawTrack(canvas, pts, { kind, edge, from = 0, to = pts.length -
   const dot = (p, r, fill) => { ctx.beginPath(); ctx.arc(X(p), Y(p), r, 0, 7); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = fill === '#fff' ? ink : '#fff'; ctx.stroke(); };
   dot(pts[from], 5, '#fff');
   dot(pts[to], 5, ink);
-  if (mark !== null && mark >= from && mark <= to) dot(pts[mark], 8, ink);
 
   const m = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].filter((v) => v * k <= W * 0.4).pop() ?? 10;
   ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
@@ -59,9 +59,10 @@ export function drawTrack(canvas, pts, { kind, edge, from = 0, to = pts.length -
   ctx.fillStyle = '#526473'; ctx.font = '12px -apple-system, "Segoe UI", sans-serif';
   ctx.fillText(m >= 1000 ? `${m / 1000} km` : `${m} m`, 7 + m * k, H - 4);
 
-  return (px, py) => {
+  const near = (px, py) => {
     let best = null, d = 40 * 40;
     for (let i = from; i <= to; i++) { const e = (X(pts[i]) - px) ** 2 + (Y(pts[i]) - py) ** 2; if (e < d) { d = e; best = i; } }
     return best;
   };
+  return { near, at: (i) => (i >= from && i <= to ? [X(pts[i]), Y(pts[i])] : null) };
 }

@@ -3,6 +3,8 @@
 // tools/import-ski-model.mjs; left side only, the right one is drawn mirrored) - no
 // libraries, one draw call per material per boot, and it only redraws when the orientation
 // changed. Sky, ridge and snow are computed in one shader, no pictures.
+// A replay additionally moves the piste under the skis, turns them about the vertical and draws
+// the route on the snow (setGround / setLine); the live picture uses none of this.
 // Fallback (no WebGL / model failed to load): the original canvas-2D box model.
 // Orientation shown = roll and pitch from the fusion filter. Yaw is NOT shown: a 6-axis
 // IMU has no absolute heading reference, its yaw drifts.
@@ -16,7 +18,10 @@ const BOOT_OFFSET_Y = 15;   // cm between boot centre and the middle (stance wid
 // horizon just below the title (`top` px, includes the iPhone's island), ski tails above the lower edge.
 const EYE = [-300, 41, 60];
 const BELOW = 0.264;        // angle between the horizon and the lowest point of the skis, rad
-function camera(top, H) {
+// Replay with a route: higher and further back, so that the next turns are visible.
+const EYE_ROUTE = [-350, 26, 150], BELOW_ROUTE = 0.545;
+const LIVE_GROUND = { a: 0, x: 0, y: 0, still: 1 };
+function camera(top, H, EYE, BELOW) {
   const h = 1 - (2 * (top + 28)) / H, b = 1 - 24 / H;
   let lo = 0.05, hi = 1.5;
   for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (Math.atan(h * m) + Math.atan(b * m) < BELOW) lo = m; else hi = m; }
@@ -41,6 +46,8 @@ export class BootView {
     };
     this.dirty = true;
     this.impl = null;
+    this.ground = LIVE_GROUND;
+    this.line = null;
     const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' });
     if (!gl) { this.impl = new Canvas2DView(canvas); return; }
     this.impl = new GLView(gl);
@@ -63,6 +70,23 @@ export class BootView {
     Object.assign(b, r, { active: true });
     this.dirty = true;
   }
+  /** Replay: angles in rad; yaw = direction of the skis in the picture, + = left. */
+  pose(side, roll, pitch, yaw = 0) {
+    const b = this.boots[side], h = yaw / 2, z = Math.sin(h), w = Math.cos(h);
+    const cr = Math.cos(roll / 2), sr = Math.sin(roll / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
+    const q = [cr * cp, sr * cp, cr * sp, -sr * sp];
+    Object.assign(b, { q: [w * q[0] - z * q[3], w * q[1] - z * q[2], w * q[2] + z * q[1], w * q[3] + z * q[0]], yaw, active: true });
+    this.dirty = true;
+  }
+  /** Replay: a = direction of view relative to the grooming (rad), x/y = place on the piste (cm),
+   *  still = 1 sharp, 0 blurred by speed. null: the fixed picture of the live view. */
+  setGround(g) {
+    if (!g !== (this.ground === LIVE_GROUND)) this.cam = null;
+    this.ground = g ?? LIVE_GROUND;
+    this.dirty = true;
+  }
+  /** Replay: coloured strips on the snow, [{pts: Float32Array x,y (triangle strip), rgba: Float32Array}]. */
+  setLine(strips) { this.line = strips; this.dirty = true; }
   /** No current data for this side: shown pale. */
   clear(side) {
     const b = this.boots[side];
@@ -91,8 +115,9 @@ export class BootView {
     if (now - (this.last ?? 0) < 30) return;   // 30 pictures per second are enough, saves the battery
     this.last = now;
     this.dirty = false;
-    this.cam ??= camera(this.titleBottom(), this.c.clientHeight);
-    this.impl.render(this.boots, W, H, this.cam);
+    const route = this.ground !== LIVE_GROUND;
+    this.cam ??= camera(this.titleBottom(), this.c.clientHeight, route ? EYE_ROUTE : EYE, route ? BELOW_ROUTE : BELOW);
+    this.impl.render(this.boots, W, H, this.cam, this.ground, this.line);
   }
 }
 
@@ -241,10 +266,14 @@ const SCENE_FS = `${COMMON}
 varying vec2 vP;
 uniform vec3 uEye; uniform vec3 uRight; uniform vec3 uUp; uniform vec3 uFwd; uniform vec4 uArea; uniform float uPix;
 uniform sampler2D uShadow;
+uniform vec4 uGround;                                            // cos, sin of the view; place on the piste, cm
+uniform float uStill;
 float hash(float x) { return fract(sin(x * 91.345) * 4758.54); }
-float hash2(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 4375.85); }
+// all patterns repeat after 51.2 m, so the place can be wrapped without a visible jump
+float hash2(vec2 p) { p = mod(p, 128.0); return fract(sin(dot(p, vec2(12.99, 78.23))) * 4375.85); }
+float cell(vec2 i) { return hash2(mod(i, 64.0)); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+  return mix(mix(cell(i), cell(i + vec2(1, 0)), f.x), mix(cell(i + vec2(0, 1)), cell(i + vec2(1, 1)), f.x), f.y); }
 float peaks(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f); }   // straight slopes
 float ridge(float a, float s) { return 0.52 * peaks(a * 9.0 + s) + 0.28 * peaks(a * 23.0 + s * 3.0) + 0.13 * peaks(a * 61.0 + s) + 0.07 * peaks(a * 140.0 + s); }
 float shade(vec2 p) { vec2 u = (p - uArea.xy) / uArea.z; return texture2D(uShadow, u).r; }
@@ -264,8 +293,9 @@ void main() {
     float t = (uArea.w - uEye.z) / d.z;
     vec2 p = uEye.xy + d.xy * t;
     float foot = t * uPix;                                       // size of a pixel across the piste, cm
-    float w = 6.2832 / 3.2, comb = sin(p.y * w) * clamp(1.25 - foot * 1.1, 0.0, 1.0);
-    float lit = 0.80 + 0.11 * comb + 0.10 * (noise(p * vec2(0.012, 0.05)) - 0.5) + 0.05 * (hash2(floor(p * 2.5)) - 0.5) * clamp(1.0 - foot, 0.0, 1.0);
+    vec2 g = vec2(uGround.x * p.x - uGround.y * p.y, uGround.y * p.x + uGround.x * p.y) + uGround.zw;
+    float w = 6.2831853 / 3.2, comb = uStill * sin(g.y * w) * clamp(1.25 - foot * 1.1, 0.0, 1.0);
+    float lit = 0.80 + 0.11 * comb + 0.10 * (noise(g * vec2(0.0125, 0.05)) - 0.5) + 0.05 * uStill * (hash2(floor(g * 2.5)) - 0.5) * clamp(1.0 - foot, 0.0, 1.0);
     float s = 0.0, rad = 0.9 + 0.7 * foot;
     for (int i = 0; i < 12; i++) { float f = float(i), q = sqrt((f + 0.5) / 12.0) * rad * 1.6; s += shade(p + q * vec2(cos(f * 2.4), sin(f * 2.4))); }
     lit *= 1.0 - 0.80 * s / 12.0;
@@ -274,6 +304,10 @@ void main() {
   }
   gl_FragColor = vec4(display(c), 1.0);
 }`;
+
+// Route and tracks: flat strips just above the snow.
+const LINE_VS = 'attribute vec3 aPos; attribute vec4 aNrm; uniform mat4 uVP; uniform float uZ; varying vec4 vC; void main() { vC = aNrm; gl_Position = uVP * vec4(aPos.xy, uZ, 1.0); }';
+const LINE_FS = 'precision mediump float; varying vec4 vC; void main() { gl_FragColor = vC; }';
 
 class GLView {
   constructor(gl) { this.gl = gl; this.ready = false; }
@@ -299,6 +333,8 @@ class GLView {
     this.main = this._program(VS, FS);
     this.cast = this._program(SHADOW_VS, SHADOW_FS);
     this.scene = this._program(SCENE_VS, SCENE_FS);
+    this.route = this._program(LINE_VS, LINE_FS);
+    this.lineP = gl.createBuffer(); this.lineC = gl.createBuffer();
     this.quad = this._buffer(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]));
     this.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
@@ -335,13 +371,14 @@ class GLView {
     gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
   }
 
-  render(boots, W, H, { eye, target, fov }) {
+  render(boots, W, H, { eye, target, fov }, ground, line) {
     const gl = this.gl, area = [SHADOW.x, SHADOW.y, SHADOW.size, SNOW_Z];
     const models = Object.entries(boots).map(([side, b]) => {
       const left = side === 'left', R = quat.toMatrix(b.q);
       // a ski on edge stands on its edge: lift it by half its width
       const lift = 5.5 * Math.abs(R[2][1]);
-      return { side, b, M: mat4.fromRotTrans(R, [0, left ? BOOT_OFFSET_Y : -BOOT_OFFSET_Y, lift], left ? 1 : -1) };
+      const o = left ? BOOT_OFFSET_Y : -BOOT_OFFSET_Y, yaw = b.yaw ?? 0;
+      return { side, b, M: mat4.fromRotTrans(R, [-o * Math.sin(yaw), o * Math.cos(yaw), lift], left ? 1 : -1) };
     });
 
     // 1. shadow texture
@@ -364,14 +401,28 @@ class GLView {
     gl.uniform3fv(s.uEye, eye); gl.uniform3fv(s.uFwd, fwd);
     gl.uniform3fv(s.uRight, right.map((x) => x * tx)); gl.uniform3fv(s.uUp, up.map((x) => x * ty));
     gl.uniform4fv(s.uArea, area); gl.uniform1f(s.uPix, (2 * ty) / H); gl.uniform1i(s.uShadow, 0);
+    gl.uniform4f(s.uGround, Math.cos(ground.a), Math.sin(ground.a), ground.x, ground.y); gl.uniform1f(s.uStill, ground.still);
     this._attr(0, this.quad, 3); this._attr(1, null); this._attr(2, null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    const VP = mat4.mul(mat4.perspective(fov, W / H, 10, line ? 12000 : 900), mat4.lookAt(eye, target, [0, 0, 1]));
+    if (line) {
+      gl.useProgram(this.route.prog);
+      gl.uniformMatrix4fv(this.route.u.uVP, false, VP); gl.uniform1f(this.route.u.uZ, SNOW_Z);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      for (const { pts, rgba } of line) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lineP); gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW); this._attr(0, this.lineP, 2);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lineC); gl.bufferData(gl.ARRAY_BUFFER, rgba, gl.DYNAMIC_DRAW); this._attr(1, this.lineC, 4);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, pts.length / 2);
+      }
+      gl.disable(gl.BLEND);
+    }
 
     // 3. skis and boots
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(this.main.prog);
     const m = this.main.u;
-    gl.uniformMatrix4fv(m.uVP, false, mat4.mul(mat4.perspective(fov, W / H, 10, 900), mat4.lookAt(eye, target, [0, 0, 1])));
+    gl.uniformMatrix4fv(m.uVP, false, VP);
     gl.uniform3fv(m.uEye, eye); gl.uniform3fv(m.uSun, SUN);
     for (const { side, b, M } of models) {
       gl.uniformMatrix4fv(m.uModel, false, M);

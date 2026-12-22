@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22j-3db91a1",
- "note": "Trasa GPS, prędkość, mapa i zjazdy (GPS wymaga nowej instalacji kablem)",
+ "id": "2026-12-22k-66cedca",
+ "note": "powtórka zapisanych jazd: narty 3D na trasie z GPS",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -19,13 +19,18 @@
   },
   {
    "path": "algorithms/gps.js",
-   "size": 7016,
-   "sha256": "c5f81606e99a575ba0831dbf6f9a36127be5533edc64be73c393a0f23feacb5d"
+   "size": 7057,
+   "sha256": "c7593154189b99fb831e3275fedc5f985bb8fcb6db02a48cc58809f0f9445bde"
   },
   {
    "path": "algorithms/math3d.js",
    "size": 4460,
    "sha256": "93b5e9c8e82e8a5d24fcb50945d80ff56b609b10568344f58b97d6eca4730e6d"
+  },
+  {
+   "path": "algorithms/path.js",
+   "size": 6424,
+   "sha256": "47c935b689969e238dfef3712f7f3352d6095e9c8853c166994010a81190826b"
   },
   {
    "path": "algorithms/pipeline.js",
@@ -44,8 +49,8 @@
   },
   {
    "path": "css/app.css",
-   "size": 15787,
-   "sha256": "006c649d54e59737dd420706fd091f66d426a546cb290ab1d7abd9ba2f4126c3"
+   "size": 18171,
+   "sha256": "748bf4a1d6edff7cc552639066422527bf2674749bfb3bc405e0801981fbd6e5"
   },
   {
    "path": "index.html",
@@ -54,13 +59,13 @@
   },
   {
    "path": "js/app.js",
-   "size": 49446,
-   "sha256": "cb2107aff10adcea980d6b5a0e7b033e8283f5e2e5e911f83f8ebd078a92db70"
+   "size": 53826,
+   "sha256": "b31fcd49b559f1d4adecb3e57e7cf585118df017c9847959458d81a0ed7a8e33"
   },
   {
    "path": "js/boot3d.js",
-   "size": 22873,
-   "sha256": "68ba6b227c1bdc651cd664e1f4224f2eab196e7d7e270d1e6245b5c2c28958c4"
+   "size": 26225,
+   "sha256": "930440f8fcb74ddcfa789889ec1a6612bc85f768eb2b09714cb6ce89ac9b09e8"
   },
   {
    "path": "js/charts.js",
@@ -79,8 +84,8 @@
   },
   {
    "path": "js/map.js",
-   "size": 3417,
-   "sha256": "60dbdaf70847a76c50a942b596b941b6fa030e8e87c2bf1bc12df903aa717196"
+   "size": 3511,
+   "sha256": "923538dd65b36a269f50b7a4695de9941b74b576edf40e798f956085246f9b2e"
   },
   {
    "path": "js/native.js",
@@ -89,13 +94,18 @@
   },
   {
    "path": "js/recorder.js",
-   "size": 22892,
-   "sha256": "f683170a5f17cf0ac04aef0b3b196c370de213b5004516d1b3094fd2e8482e51"
+   "size": 23399,
+   "sha256": "cb90064946d526f687b2c0c2c322de0f40bfc874ccc2551eeaee7f01ac2231f2"
+  },
+  {
+   "path": "js/replay.js",
+   "size": 8072,
+   "sha256": "c8a5251f680cda666461e4cd2111063a5dc6a0763de77bd4ecf6a99c7e4d9902"
   },
   {
    "path": "js/sim.js",
-   "size": 7902,
-   "sha256": "27d381f820767af88842b923675aca98c0152273f3baf5157894cb30c172a9fd"
+   "size": 7904,
+   "sha256": "2ce3c115a2293f5bb214964e0ed46d6f74935689260ff6aa9db19fd42289f32d"
   },
   {
    "path": "models/ski-set.glb",
@@ -110,7 +120,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "b1bea6de1011626e046fe9d7651925edea170009dc65e412c7d2e25427d1afe4"
+   "sha256": "711726b6ec6e57386b03eb2e582cd47f72658040080d2f4cc2e4a176a0906547"
   }
  ]
 }

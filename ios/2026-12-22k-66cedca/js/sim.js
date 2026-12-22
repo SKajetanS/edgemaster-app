@@ -17,7 +17,7 @@ export const simGps = {
     const timer = setInterval(() => {
       const now = hostNow(), s = (now - t0) / 1000, c = s % 120, down = c < 60;
       const along = down ? 12 * c : 720 - 12 * (c - 60);                     // m down the slope
-      const ph = (2 * Math.PI * (now - EPOCH)) / 2400, side = down ? 3 * Math.cos(ph) + 40 * Math.sin(c / 14) : -90 * Math.sin((Math.PI * (c - 60)) / 60);
+      const ph = (2 * Math.PI * (now - EPOCH)) / 2400, side = down ? 1.8 * Math.sin(ph) + 40 * Math.sin(c / 14) : -90 * Math.sin((Math.PI * (c - 60)) / 60);
       onFix({
         time: Date.now(), lat: 45.0 - along / 111195, lon: 5.0 + side / 78626, acc: 4 + Math.random(), altAcc: 3,
         alt: 2100 - along * 0.32 + (Math.random() - 0.5), speed: (down ? 14 : 12) + (Math.random() - 0.5) * 0.6, course: down ? 180 : 0,
