@@ -143,7 +143,20 @@ $('#btSupport').textContent = EdgeMasterDevice.supported()
   ? (native ? 'Aplikacja iPhone: Bluetooth działa także przy zablokowanym ekranie.' : 'Web Bluetooth dostępny. Na iPhonie użyj przeglądarki Bluefy.')
   : 'Ta przeglądarka nie obsługuje Web Bluetooth. Na iPhonie otwórz stronę w Bluefy; na PC w Chrome/Edge.';
 
+/** The big angles never show an old value as if it were current. */
+function renderSides() {
+  for (const sk of ['left', 'right']) {
+    const d = state.devices.find((x, i) => (sideKey(x.side) ?? (i === 0 ? 'left' : 'right')) === sk);
+    if (d?.state === 'connected') continue;
+    const el = $(sk === 'left' ? '#edgeL' : '#edgeR');
+    el.classList.add('none');
+    el.textContent = d ? 'brak sygnału' : 'brak czujnika';
+    view.clear(sk);
+  }
+}
+
 function renderDevices() {
+  renderSides();
   const list = $('#deviceList');
   const tpl = $('#tplDevice');
   list.innerHTML = '';
@@ -458,7 +471,7 @@ async function renderSessions() {
   list.hidden = false;
   let items = [];
   try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<h1>Sesje</h1><p class="bad">Błąd bazy: ${errText(e)}</p>`; return; }
-  if (!items.length) { list.innerHTML = '<h1>Sesje</h1><p>Nie ma jeszcze żadnych nagrań. Pierwsze zrobisz na karcie „Na żywo”.</p>'; return; }
+  if (!items.length) { list.innerHTML = '<h1>Sesje</h1><div class="block">Nie ma jeszcze żadnych nagrań. Pierwsze zrobisz na karcie „Na żywo”.</div>'; return; }
   list.innerHTML = '<h1>Sesje</h1>';
   for (const s of items) {
     const el = document.createElement('button');
@@ -483,8 +496,8 @@ async function openSession(id) {
   det.innerHTML = `
     <button class="link back" id="bBack">Wszystkie sesje</button>
     <h1 style="margin-top:4px">${s.name}</h1>
-    ${s.devices.map((d) => `<p class="fine">${['Czujnik', 'Lewy', 'Prawy'][d.side] ?? 'Czujnik'}: ${d.seq.length} próbek, braki ${d.missing}, dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</p>`).join('')}
-    ${m ? `<div class="metrics">
+    <div class="block">${s.devices.map((d, i) => `<p style="margin:${i ? 6 : 0}px 0 0">${['Czujnik', 'Lewy', 'Prawy'][d.side] ?? 'Czujnik'}: ${d.seq.length} próbek, braki ${d.missing}, dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</p>`).join('')}</div>
+    ${m ? `<div class="block metrics">
       ${metric('Skręty', `${m.turnCount} <small>(L ${m.leftTurns} / P ${m.rightTurns})</small>`, 'turnCount')}
       ${metric('Śr. czas skrętu', `${fmt(m.meanTurnDuration, 2)} s`, 'turnDuration')}
       ${metric('Maks. kąt L / P', `${fmt(m.maxEdgeL)}° / ${fmt(m.maxEdgeR)}°`, 'maxEdge')}
@@ -495,11 +508,11 @@ async function openSession(id) {
       ${metric('Maks. przeciążenie', `${fmt(m.peakG, 1)} g`, 'peakG')}
       ${metric('Rytm (zmienność)', `${fmt(m.rhythmCV, 0)} %`, 'rhythm')}
       ${metric('Płynność', `${fmt(m.smoothness * 100, 0)}/100`, 'smoothness')}
-    </div>` : `<p style="margin:24px 0">Za mało danych do analizy (${analysis.reason}).</p>`}
-    <div class="chart-label">Kąt wychylenia, ° <i class="sl">lewy</i><i class="sr">prawy</i></div>
+    </div>` : `<div class="block">Za mało danych do analizy (${analysis.reason}).</div>`}
+    <div class="block"><div class="chart-label">Kąt wychylenia, ° <i class="sl">lewy</i><i class="sr">prawy</i></div>
     <canvas id="sessChart" class="chart tall"></canvas>
     <p class="fine">Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone. Wskaźniki eksperymentalne nie zostały jeszcze sprawdzone na stoku.</p>
-    <div class="row space actions"><button class="btn primary" id="bCsv">Eksport CSV</button><button class="link danger" id="bDel">Usuń sesję</button></div>`;
+    <div class="row space actions"><button class="btn primary" id="bCsv">Eksport CSV</button><button class="link danger" id="bDel">Usuń sesję</button></div></div>`;
   $('#bBack').addEventListener('click', renderSessions);
   $('#bDel').addEventListener('click', async () => {
     if (!confirm('Usunąć tę sesję z telefonu? Tej operacji nie można cofnąć.')) return;
@@ -737,7 +750,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22f';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22g';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

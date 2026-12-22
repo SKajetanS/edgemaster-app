@@ -9,8 +9,8 @@
 import { quat, m3 } from '../algorithms/math3d.js';
 
 const SIDE_COLORS = { left: [0.04, 0.38, 0.84], right: [0.82, 0.31, 0.0] };   // --left / --right in app.css
-const INACTIVE = [0.74, 0.76, 0.79];
-const GRID = [0.88, 0.89, 0.91];
+const INACTIVE = [0.70, 0.73, 0.77];
+const GRID = [0.49, 0.61, 0.71];   // on --stage in app.css
 const SNOW_Z = -4.0;        // cm, just under the ski base
 const BOOT_OFFSET_Y = 15;   // cm between boot centre and the middle (stance width / 2)
 
@@ -49,6 +49,13 @@ export class BootView {
     // skip redraws for sub-0.05 deg changes
     if (b.active && Math.abs(r.roll - (b.roll ?? 0)) < 1e-3 && Math.abs(r.pitch - (b.pitch ?? 0)) < 1e-3) return;
     Object.assign(b, r, { active: true });
+    this.dirty = true;
+  }
+  /** No current data for this side: shown pale. */
+  clear(side) {
+    const b = this.boots[side];
+    if (!b?.active) return;
+    b.active = false;
     this.dirty = true;
   }
   draw() {
@@ -171,7 +178,7 @@ void main() {
   vec3 h = normalize(L + v);
   float spec = pow(max(dot(n, h), 0.0), mix(24.0, 60.0, uMetal)) * mix(0.18, 0.6, uMetal);
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.18;
-  vec3 c = uColor * (0.24 + 0.56 * d + 0.16 * hemi) + vec3(spec + rim);
+  vec3 c = uColor * (0.24 + 0.52 * d + 0.18 * hemi + 0.26 * max(dot(n, v), 0.0)) + vec3(spec + rim);
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -257,7 +264,7 @@ class GLView {
       for (const p of this.prims) {
         let col = p.color;
         if (p.name === 'accent') col = accent;
-        else if (!b.active) col = col.map((v) => 0.62 + v * 0.28);   // pale until data arrives
+        else if (!b.active) col = col.map((v) => 0.55 + v * 0.25);   // pale until data arrives
         gl.uniform3fv(L.uColor, col);
         gl.uniform1f(L.uMetal, p.metal);
         this._bind(p);

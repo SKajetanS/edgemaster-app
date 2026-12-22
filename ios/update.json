@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22f-61dfe49",
- "note": "nowe narty i buty 3D, jasny wygląd",
+ "id": "2026-12-22g-f864f2e",
+ "note": "logo, wyraźniejszy wygląd, narty na kolorowym tle",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -39,23 +39,23 @@
   },
   {
    "path": "css/app.css",
-   "size": 10404,
-   "sha256": "6f284b24e0cc31c914cc58a2827b36b30cad136eba5d0f80bfd2fb24c7be1f27"
+   "size": 10903,
+   "sha256": "65931e01210fa28323458296c0e6a1a9c48631e71308badb69838857363bcf6a"
   },
   {
    "path": "index.html",
-   "size": 6693,
-   "sha256": "f573987c9058b8f88f70d168f204ac08811f2b3a402efc6dbf964f95852dd600"
+   "size": 6960,
+   "sha256": "7d601436768ed3da45f92e0ba83dcf0dbe3478a2a4f30a9ecb09f8a6a8fa1812"
   },
   {
    "path": "js/app.js",
-   "size": 37078,
-   "sha256": "d5a0558fc9f5edf337ea3bb9d98f1f948638ca4ae63963f443384797ca2f96b3"
+   "size": 37641,
+   "sha256": "f88c9ae98d92cdd9a27376555ce20da0364202fb9d9fbbed610a6d46f261650c"
   },
   {
    "path": "js/boot3d.js",
-   "size": 15698,
-   "sha256": "375003d6d3c59c8f302a76e3a62127848aed0c0022d20f61b81273e101ccb4d0"
+   "size": 15931,
+   "sha256": "d5681aec9ad73a075e0df92cb6a278d499d35960e67bff947c6ace44712826a6"
   },
   {
    "path": "js/charts.js",
@@ -95,7 +95,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "06883b5bbed8c7a2981dd78fcbe851d70adb430e226839920ae2cedf334dd207"
+   "sha256": "2b7f4d94d56515177e249210cb97e8afbbffeb26d5cd4718ceed40f102e53f87"
   }
  ]
 }

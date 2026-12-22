@@ -7,11 +7,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>EdgeMaster</title>
   <link rel="stylesheet" href="css/app.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 24 L16 6 L28 24 Z' fill='%2315181c'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='150 134 724 724'%3E%3Cpath d='M160 784 512 208 620 384 513 784Z' fill='%230b62d6'/%3E%3Cpath d='M597 784 685 490 864 784Z' fill='%23e05a00'/%3E%3C/svg%3E">
 </head>
 <body>
   <header class="top">
-    <div class="brand">EdgeMaster</div>
+    <div class="brand"><svg viewBox="150 190 724 604" aria-hidden="true"><path fill="var(--left)" d="M160 784 512 208 620 384 513 784Z"/><path fill="var(--logo2)" d="M597 784 685 490 864 784Z"/></svg>EdgeMaster</div>
     <div class="top-state">
       <span id="simBadge" hidden>Symulacja</span>
       <span id="recBadge" class="rec-badge" hidden><span class="dot"></span><span id="recTime">0:00</span></span>
@@ -23,16 +23,16 @@
   <main>
     <!-- LIVE -->
     <section id="tab-live" class="tab active">
-      <div class="block plain" id="pendingRec" hidden>
+      <div class="block" id="pendingRec" hidden>
         <h2>Niezakończone nagranie</h2>
         <p id="pendingText"></p>
         <button id="btnPending" class="btn">Zapisz bez czujnika</button>
       </div>
-      <div class="block plain">
+      <div class="block hero">
         <canvas id="boot3d" class="boot3d"></canvas>
         <div class="edge-readout">
-          <div class="edge left"><span class="lbl">Lewy</span><span id="edgeL" class="val none">–</span><span class="unit">°</span></div>
-          <div class="edge right"><span class="lbl">Prawy</span><span id="edgeR" class="val none">–</span><span class="unit">°</span></div>
+          <div class="edge left"><span class="lbl">Lewy</span><span id="edgeL" class="val none">brak czujnika</span><span class="unit">°</span></div>
+          <div class="edge right"><span class="lbl">Prawy</span><span id="edgeR" class="val none">brak czujnika</span><span class="unit">°</span></div>
         </div>
         <p class="fine">Szacowany kąt wychylenia buta względem pionu.</p>
       </div>
