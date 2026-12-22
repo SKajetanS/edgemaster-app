@@ -83,9 +83,9 @@ main { max-width: 720px; margin: 0 auto; }
 .half.right .fill { background: var(--right); transform-origin: left; }
 .peak { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--ink); right: min(var(--at, 0%), calc(100% - 3px)); }
 .half.right .peak { right: auto; left: min(var(--at, 0%), calc(100% - 3px)); }
-.scale { display: flex; justify-content: space-between; margin-top: 5px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.scale span { width: 2em; text-align: center; }
-.scale span:first-child { text-align: left; } .scale span:last-child { text-align: right; }
+.scale { position: relative; height: 18px; margin-top: 5px; font-size: 12px; line-height: 18px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.scale span { position: absolute; transform: translateX(-50%); }
+.scale span:first-child { transform: none; } .scale span:last-child { transform: translateX(-100%); }
 
 .stats { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 16px; }
 .ride .stats { margin-top: 18px; }

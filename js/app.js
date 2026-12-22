@@ -65,7 +65,7 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const accColors = [css('--x'), css('--y'), css('--z')];
 const chartAcc = new StripChart($('#chartAcc'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-2, 2], unit: 'g' });
 const chartGyr = new StripChart($('#chartGyr'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-200, 200], unit: '°/s' });
-const view = new BootView($('#boot3d'));
+const view = new BootView($('#boot3d'), () => { const t = $('.stage-top'); return t.offsetTop + t.offsetHeight; });
 view.showcase(true);
 $$('#chartSide button').forEach((b) => b.addEventListener('click', () => {
   state.chartSide = b.dataset.side;
@@ -146,7 +146,6 @@ $('#btnAdd').addEventListener('click', async () => {
   }
 });
 $('#btnSim').addEventListener('click', async () => {
-  $('#simBadge').hidden = false;
   const n = state.devices.filter((d) => d.simulated).length;
   if (n >= 2) return;
   await addDevice(new SimDevice(n === 0 ? 1 : 2));
@@ -156,13 +155,14 @@ $('#btSupport').textContent = EdgeMasterDevice.supported()
   ? (native ? 'Aplikacja iPhone: Bluetooth działa także przy zablokowanym ekranie.' : 'Web Bluetooth dostępny. Na iPhonie użyj przeglądarki Bluefy.')
   : 'Ta przeglądarka nie obsługuje Web Bluetooth. Na iPhonie otwórz stronę w Bluefy; na PC w Chrome/Edge.';
 
-const GAUGE_MAX = 60;   // degrees at the end of the scale
+const GAUGE_MAX = 80;   // degrees at the end of the scale
 const gauge = (deg) => Math.min(Math.abs(deg), GAUGE_MAX) / GAUGE_MAX;
 /** The big angles never show an old value as if it were current. */
 function renderSides() {
   $('#angles').hidden = !state.devices.length;
   $('#noSensors').hidden = state.devices.length > 0;
   view.showcase(!state.devices.length);
+  $('#simBadge').hidden = !state.devices.some((d) => d.simulated);
   for (const sk of ['left', 'right']) {
     const d = state.devices.find((x, i) => (sideKey(x.side) ?? (i === 0 ? 'left' : 'right')) === sk);
     if (d?.state === 'connected') continue;
@@ -562,18 +562,18 @@ async function openSession(id) {
   const table = (experimental) => rows.filter(([, , k]) => !!METRIC_INFO[k]?.experimental === experimental)
     .map(([label, val]) => `<div class="metric"><span class="k">${label}</span><span class="v">${val}</span></div>`).join('');
   const w = when(s.startedAt);
-  const maxEdge = m ? Math.max(...[m.maxEdgeL, m.maxEdgeR].filter(Number.isFinite)) : NaN;
+  const maxEdge = m?.turnCount ? Math.max(...[m.maxEdgeL, m.maxEdgeR].filter(Number.isFinite)) : NaN;
   det.innerHTML = `
     <button class="link back" id="bBack">Przejazdy</button>
     <h1>${w.date}, ${w.time}</h1>
     ${m ? `<div class="stats lead">
       <div><span class="v">${m.turnCount}</span><span class="k">${turnsWord(m.turnCount)}</span></div>
-      <div><span class="v">${fmt(maxEdge)}°</span><span class="k">maks. kąt</span></div>
-      <div><span class="v">${fmt(m.peakG, 1)}</span><span class="k">maks. g</span></div>
+      <div><span class="v">${Number.isFinite(maxEdge) ? `${fmt(maxEdge)}°` : '–'}</span><span class="k">maks. kąt</span></div>
+      <div><span class="v">${m.turnCount ? fmt(m.peakG, 1) : '–'}</span><span class="k">maks. g</span></div>
     </div>` : `<p>Za mało danych do analizy (${analysis.reason}).</p>`}
     <div class="group pad"><div class="chart-label">Kąt wychylenia <i class="sl">lewa</i><i class="sr">prawa</i></div>
     <canvas id="sessChart" class="chart tall"></canvas></div>
-    ${m ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
+    ${m?.turnCount ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
     <h2>Technika, wskaźniki próbne</h2><div class="group metrics">${table(true)}</div>
     <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone.</p>` : ''}
     <h2>Nagranie</h2><div class="group metrics">
@@ -819,7 +819,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22h';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22i';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

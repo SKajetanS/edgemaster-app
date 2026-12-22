@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22h-97ee33b",
- "note": "nowe narty, stok zamiast siatki, nowy uklad ekranow",
+ "id": "2026-12-22i-624617d",
+ "note": "poprawiony kadr, skala do 80 stopni, napis Symulacja",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -39,23 +39,23 @@
   },
   {
    "path": "css/app.css",
-   "size": 14007,
-   "sha256": "8482ea2092a84b3d2a0eb48bab54f276d5d8fa4310dfeffd3a4a3f2161be0f14"
+   "size": 14040,
+   "sha256": "06590e9e02cf470f77c86c3ce718d070923c4df95ba5c9a0b110774a3ad1570b"
   },
   {
    "path": "index.html",
-   "size": 7807,
-   "sha256": "55fcd01fbc6d4d4e14bd19ade5c029f7702318bdf04f2bf0def76cfa86b7a498"
+   "size": 7998,
+   "sha256": "fe156bca614ad75513da1c06facbaabfeb47056b02c922e95061d04cc0e11c1e"
   },
   {
    "path": "js/app.js",
-   "size": 41910,
-   "sha256": "fde6fa37efad57e74fecc0e200db8ade3a63add9407c38bd9d81261de95bf2fa"
+   "size": 42103,
+   "sha256": "7ae7b5ba9c67a6dea46beadd0dc9c505efe3cd3e838edbcdfd80824ac6154b30"
   },
   {
    "path": "js/boot3d.js",
-   "size": 22170,
-   "sha256": "c98c6e3beee3f8ac1dacbe3a32438adaaf5fed86bc30e98420786bedd465ddb8"
+   "size": 22873,
+   "sha256": "68ba6b227c1bdc651cd664e1f4224f2eab196e7d7e270d1e6245b5c2c28958c4"
   },
   {
    "path": "js/charts.js",
@@ -95,7 +95,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "2c533b8d9ca62257f4ce6d4c99191a9a906d56632367bb6b5d4c689753441d92"
+   "sha256": "c6ee56fcfcc68114b2585814bca163ac3db5959d1663463d582172e0ca1deaf7"
   }
  ]
 }

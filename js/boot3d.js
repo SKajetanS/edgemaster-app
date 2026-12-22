@@ -12,9 +12,17 @@ const SIDE_COLORS = { left: [0.005, 0.14, 0.72], right: [0.86, 0.13, 0.0] };   /
 const SNOW_Z = -4.0;        // cm, just under the ski base
 const BOOT_OFFSET_Y = 15;   // cm between boot centre and the middle (stance width / 2)
 
-const CAMERA = (aspect) => (aspect < 1.4
-  ? { eye: [-218, 30, 57], target: [0, 0, 32], fov: 0.54 }
-  : { eye: [-222, 34, 58], target: [0, 0, 27], fov: 0.46 });
+// Low behind the skier, a little to the left. The tilt and the lens follow from the picture:
+// horizon just below the title (`top` px, includes the iPhone's island), ski tails above the lower edge.
+const EYE = [-300, 41, 60];
+const BELOW = 0.264;        // angle between the horizon and the lowest point of the skis, rad
+function camera(top, H) {
+  const h = 1 - (2 * (top + 28)) / H, b = 1 - 24 / H;
+  let lo = 0.05, hi = 1.5;
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (Math.atan(h * m) + Math.atan(b * m) < BELOW) lo = m; else hi = m; }
+  const down = Math.atan(h * lo);
+  return { eye: EYE, target: [0, 0, EYE[2] + EYE[0] * Math.tan(down)], fov: 2 * Math.atan(lo) };
+}
 
 function rollPitchQuat(q) {
   const e = quat.toEuler(q);
@@ -23,8 +31,10 @@ function rollPitchQuat(q) {
 }
 
 export class BootView {
-  constructor(canvas, modelUrl = 'models/ski-set.glb') {
+  /** @param {() => number} titleBottom height covered by the title over the picture, CSS px */
+  constructor(canvas, titleBottom = () => 0, modelUrl = 'models/ski-set.glb') {
     this.c = canvas;
+    this.titleBottom = titleBottom;
     this.boots = {
       left: { q: quat.identity(), active: false },
       right: { q: quat.identity(), active: false },
@@ -75,13 +85,14 @@ export class BootView {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = Math.round(this.c.clientWidth * dpr), H = Math.round(this.c.clientHeight * dpr);
     if (!W || !H) return;   // hidden tab
-    if (this.c.width !== W || this.c.height !== H) { this.c.width = W; this.c.height = H; this.dirty = true; }
+    if (this.c.width !== W || this.c.height !== H) { this.c.width = W; this.c.height = H; this.cam = null; this.dirty = true; }
     if (!this.dirty || !this.impl?.ready) return;
     const now = performance.now();
     if (now - (this.last ?? 0) < 30) return;   // 30 pictures per second are enough, saves the battery
     this.last = now;
     this.dirty = false;
-    this.impl.render(this.boots, W, H);
+    this.cam ??= camera(this.titleBottom(), this.c.clientHeight);
+    this.impl.render(this.boots, W, H, this.cam);
   }
 }
 
@@ -324,7 +335,7 @@ class GLView {
     gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
   }
 
-  render(boots, W, H) {
+  render(boots, W, H, { eye, target, fov }) {
     const gl = this.gl, area = [SHADOW.x, SHADOW.y, SHADOW.size, SNOW_Z];
     const models = Object.entries(boots).map(([side, b]) => {
       const left = side === 'left', R = quat.toMatrix(b.q);
@@ -343,8 +354,7 @@ class GLView {
     for (const { M } of models) { gl.uniformMatrix4fv(this.cast.u.uModel, false, M); for (const p of this.prims) this._draw(p, false); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-    // 2. sky and snow; camera low behind the skier, a little to the left
-    const { eye, target, fov } = CAMERA(W / H);
+    // 2. sky and snow
     const fwd = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]), right = norm(crs(fwd, [0, 0, 1])), up = crs(right, fwd);
     const ty = Math.tan(fov / 2), tx = (ty * W) / H;
     gl.viewport(0, 0, W, H);
