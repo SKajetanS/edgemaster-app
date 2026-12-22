@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22e-8948f88",
- "note": "STOP nie zawiesza sie po zerwaniu polaczenia",
+ "id": "2026-12-22f-61dfe49",
+ "note": "nowe narty i buty 3D, jasny wygląd",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -39,38 +39,38 @@
   },
   {
    "path": "css/app.css",
-   "size": 8960,
-   "sha256": "725888f3384b19d544fc07dbd3dbd4fccb8bf9bf7fb7f13bc2f4a4c3f7fe7fcd"
+   "size": 10404,
+   "sha256": "6f284b24e0cc31c914cc58a2827b36b30cad136eba5d0f80bfd2fb24c7be1f27"
   },
   {
    "path": "index.html",
-   "size": 6920,
-   "sha256": "b0c088fa94fa02d9aff825c29bed752d2bdbe12308f333f62062ffcfade7dc88"
+   "size": 6693,
+   "sha256": "f573987c9058b8f88f70d168f204ac08811f2b3a402efc6dbf964f95852dd600"
   },
   {
    "path": "js/app.js",
-   "size": 36845,
-   "sha256": "09f0c91f58e89beb09bacd63265cdaf534e8ed202e000280a515342ac6349c40"
+   "size": 37078,
+   "sha256": "d5a0558fc9f5edf337ea3bb9d98f1f948638ca4ae63963f443384797ca2f96b3"
   },
   {
    "path": "js/boot3d.js",
-   "size": 14934,
-   "sha256": "f5f4f6f797f55a64d6cb5c63c438351c76ef3fe7f78f14e9881bda1ecb8c6321"
+   "size": 15698,
+   "sha256": "375003d6d3c59c8f302a76e3a62127848aed0c0022d20f61b81273e101ccb4d0"
   },
   {
    "path": "js/charts.js",
-   "size": 5131,
-   "sha256": "68941441d1a6f89dfac496d7a4bc5a9ed2f4cb7f21b2e036d5248de949473d12"
+   "size": 5113,
+   "sha256": "9c6fa015606a8a7eaaf393b21c27b099b89b7b6382e1ca223a221540865cb319"
   },
   {
    "path": "js/device.js",
-   "size": 15805,
-   "sha256": "3651eb101a8822d2c9241e0cccda385a17fc3f0674c8946fe78c93e3ada34b9e"
+   "size": 15819,
+   "sha256": "8b2ad37b6221e808ac916a36c5468a40908fa1d2f8ea72a0236bf8b4472c6ddb"
   },
   {
    "path": "js/native.js",
-   "size": 95524,
-   "sha256": "7f9391299fb72f18eddca3b2283565c073f5a389422db7b45a600b43a7f443a6"
+   "size": 95637,
+   "sha256": "989b9e2e818e1e1314c9664f3b6a27ddba303efd96f703a393e486d9bf4c9a9c"
   },
   {
    "path": "js/recorder.js",
@@ -83,9 +83,9 @@
    "sha256": "e209fd1c85cf32cf7b7a07ba3d5c84d6f71c2281248217be219ae4116d4a4856"
   },
   {
-   "path": "models/boot-ski.glb",
-   "size": 88712,
-   "sha256": "256706b1118ed958786f5a68e571258088fe2ecfdce13a25047f9c60b4415a06"
+   "path": "models/ski-set.glb",
+   "size": 217164,
+   "sha256": "747e9f8998675caf51fc174ef58db7a7fd0c442e3e05f25c0e4226d9e5a7064c"
   },
   {
    "path": "protocol/protocol.js",
@@ -95,7 +95,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "22c2da6cbe260f6be2b17e5d5ccb47bf4039c343fb6fdc9a26d4498390dc8b09"
+   "sha256": "06883b5bbed8c7a2981dd78fcbe851d70adb430e226839920ae2cedf334dd207"
   }
  ]
 }

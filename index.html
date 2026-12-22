@@ -3,106 +3,109 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0d10">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>EdgeMaster</title>
   <link rel="stylesheet" href="css/app.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 24 L16 6 L28 24 Z' fill='%23c8ff2e'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 24 L16 6 L28 24 Z' fill='%2315181c'/%3E%3C/svg%3E">
 </head>
 <body>
   <header class="top">
-    <div class="brand"><span class="mark"></span>EDGE<b>MASTER</b></div>
-    <div id="recBadge" class="rec-badge" hidden><span class="dot"></span><span id="recTime">00:00</span></div>
-    <div id="simBadge" class="sim-badge" hidden>SYMULACJA</div>
+    <div class="brand">EdgeMaster</div>
+    <div class="top-state">
+      <span id="simBadge" hidden>Symulacja</span>
+      <span id="recBadge" class="rec-badge" hidden><span class="dot"></span><span id="recTime">0:00</span></span>
+    </div>
   </header>
 
-  <div id="banner" class="banner" hidden></div>
+  <div id="banner" class="banner" role="status" hidden></div>
 
   <main>
     <!-- LIVE -->
     <section id="tab-live" class="tab active">
-      <div class="card" id="pendingRec" hidden>
-        <h3>Niezakończone nagranie</h3>
-        <p class="fine" id="pendingText"></p>
-        <button id="btnPending" class="btn small ghost">Zapisz bez czujnika</button>
+      <div class="block plain" id="pendingRec" hidden>
+        <h2>Niezakończone nagranie</h2>
+        <p id="pendingText"></p>
+        <button id="btnPending" class="btn">Zapisz bez czujnika</button>
       </div>
-      <div class="card hero">
+      <div class="block plain">
         <canvas id="boot3d" class="boot3d"></canvas>
         <div class="edge-readout">
-          <div class="edge left"><span class="lbl">LEWY</span><span id="edgeL" class="val">--</span><span class="unit">°</span></div>
-          <div class="edge right"><span class="lbl">PRAWY</span><span id="edgeR" class="val">--</span><span class="unit">°</span></div>
+          <div class="edge left"><span class="lbl">Lewy</span><span id="edgeL" class="val none">–</span><span class="unit">°</span></div>
+          <div class="edge right"><span class="lbl">Prawy</span><span id="edgeR" class="val none">–</span><span class="unit">°</span></div>
         </div>
-        <p class="fine">Kąt wychylenia buta względem pionu (estymacja). Odchylenie (yaw) nie jest pokazywane – czujnik 6-osiowy nie ma odniesienia kursu.</p>
+        <p class="fine">Szacowany kąt wychylenia buta względem pionu.</p>
       </div>
 
-      <div class="card">
-        <div class="row space">
-          <h3>Sygnały na żywo</h3>
+      <div class="block">
+        <div class="stats" id="liveStats">
+          <div><span class="k">Czas</span><span class="v" id="stDur">0:00</span></div>
+          <div><span class="k">Skręty</span><span class="v" id="stTurns">0</span></div>
+          <div><span class="k">Maks. g</span><span class="v" id="stG">–</span></div>
+          <div><span class="k">W lewo / prawo</span><span class="v" id="stLR">0 / 0</span></div>
+          <div><span class="k">Próbki</span><span class="v" id="stSamples">0</span></div>
+          <div><span class="k">Braki</span><span class="v" id="stMissing">0</span></div>
+        </div>
+      </div>
+
+      <div class="block">
+        <div class="row space" style="margin-bottom:20px">
+          <h2 style="margin:0">Sygnały</h2>
           <div class="seg" id="chartSide">
-            <button data-side="left" class="on">L</button><button data-side="right">P</button>
+            <button data-side="left" class="on">Lewy</button><button data-side="right">Prawy</button>
           </div>
         </div>
-        <div class="chart-label">Przyspieszenie [g] <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
+        <div class="chart-label">Przyspieszenie, g <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
         <canvas id="chartAcc" class="chart"></canvas>
-        <div class="chart-label">Prędkość kątowa [°/s] <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
+        <div class="chart-label">Prędkość kątowa, °/s <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
         <canvas id="chartGyr" class="chart"></canvas>
       </div>
 
-      <div class="card">
-        <div class="stats" id="liveStats">
-          <div><span class="k">Skręty</span><span class="v" id="stTurns">0</span></div>
-          <div><span class="k">L / P</span><span class="v" id="stLR">0 / 0</span></div>
-          <div><span class="k">Maks. g</span><span class="v" id="stG">--</span></div>
-          <div><span class="k">Próbki</span><span class="v" id="stSamples">0</span></div>
-          <div><span class="k">Braki</span><span class="v" id="stMissing">0</span></div>
-          <div><span class="k">Czas</span><span class="v" id="stDur">0:00</span></div>
-        </div>
-      </div>
-
       <div class="record-bar">
-        <button id="btnRecord" class="btn-record" disabled><span class="ico"></span><span class="txt">START</span></button>
+        <button id="btnRecord" class="btn-record" disabled><span class="txt">Start</span></button>
       </div>
     </section>
 
     <!-- SESSIONS -->
     <section id="tab-sessions" class="tab">
-      <div id="sessionList" class="list"></div>
-      <div id="sessionDetail" class="card" hidden></div>
+      <div id="sessionList"></div>
+      <div id="sessionDetail" hidden></div>
     </section>
 
     <!-- CALIBRATION -->
     <section id="tab-cal" class="tab">
-      <div class="card">
-        <h3>Kalibracja</h3>
-        <p class="fine">Czujnik może być zamocowany pod dowolnym kątem. Kalibracja wyznacza macierz obrotu czujnik→but: oś w górę (grawitacja), oś wzdłuż narty (kołysanie na krawędziach) i kierunek dzioba (uniesienie dzioba). Sama grawitacja nie wyznacza osi narty ani kursu.</p>
+      <h1>Kalibracja</h1>
+      <div class="block">
+        <p>Czujnik może być zamocowany pod dowolnym kątem. Kilka prostych ruchów wystarczy, żeby aplikacja rozpoznała, gdzie jest góra i gdzie dziób narty.</p>
         <ol id="calSteps" class="steps"></ol>
         <div id="calPanel" class="cal-panel"></div>
-        <div class="row gap">
-          <button id="btnCalStart" class="btn primary">Rozpocznij kalibrację</button>
-          <button id="btnCalReset" class="btn ghost">Wyczyść</button>
+        <div class="row gap wrap">
+          <button id="btnCalStart" class="btn primary">Rozpocznij</button>
+          <button id="btnCalReset" class="btn">Wyczyść kalibrację</button>
         </div>
       </div>
-      <div class="card" id="calStatus"></div>
+      <div class="block" id="calStatus"></div>
     </section>
 
     <!-- DEVICES -->
     <section id="tab-dev" class="tab">
-      <div class="card">
+      <h1>Czujniki</h1>
+      <div class="block">
         <div class="row gap wrap">
-          <button id="btnAdd" class="btn primary">+ Dodaj czujnik</button>
-          <button id="btnSim" class="btn ghost">Tryb symulacji</button>
+          <button id="btnAdd" class="btn primary">Dodaj czujnik</button>
+          <button id="btnSim" class="btn">Symulacja</button>
         </div>
         <p id="btSupport" class="fine"></p>
       </div>
-      <div id="deviceList" class="list"></div>
-      <div class="card" id="updCard" hidden>
-        <h3>Aktualizacja aplikacji</h3>
-        <p class="fine" id="updText"></p>
+      <div id="deviceList"></div>
+      <div class="block" id="updCard" hidden>
+        <h2>Aktualizacja aplikacji</h2>
+        <p id="updText"></p>
         <div class="progress" id="updBar" hidden><div class="bar"></div></div>
-        <button id="btnUpd" class="btn small primary">Sprawdź aktualizacje</button>
+        <button id="btnUpd" class="btn">Sprawdź aktualizacje</button>
       </div>
-      <div class="card">
-        <h3>Dziennik</h3>
+      <div class="block">
+        <h2>Dziennik</h2>
         <pre id="log" class="log"></pre>
       </div>
     </section>
@@ -116,32 +119,30 @@
   </nav>
 
   <template id="tplDevice">
-    <div class="card device">
+    <div class="block device">
       <div class="row space">
-        <div>
-          <div class="dev-name"></div>
-          <div class="dev-sub fine"></div>
-        </div>
+        <div class="dev-name"></div>
         <div class="conn"></div>
       </div>
+      <div class="dev-sub fine"><span class="dev-side"></span><span class="dev-more"></span></div>
       <div class="dev-grid">
-        <div><span class="k">Bateria</span><span class="v batt">--</span></div>
-        <div><span class="k">Firmware</span><span class="v fw">--</span></div>
-        <div><span class="k">Temp.</span><span class="v temp">--</span></div>
-        <div><span class="k">Zegar</span><span class="v clk">--</span></div>
+        <div><span class="k">Bateria</span><span class="v batt">–</span></div>
+        <div><span class="k">Firmware</span><span class="v fw">–</span></div>
+        <div><span class="k">Temperatura</span><span class="v temp">–</span></div>
+        <div><span class="k">Zegar</span><span class="v clk">–</span></div>
       </div>
       <div class="row gap wrap">
         <div class="seg side-seg"><button data-side="1">Lewy</button><button data-side="2">Prawy</button></div>
-        <button class="btn small ghost b-ident">Identyfikuj</button>
-        <button class="btn small ghost b-disc">Rozłącz</button>
+        <button class="btn small b-ident">Mignij</button>
+        <button class="btn small b-disc">Rozłącz</button>
       </div>
       <details class="ota">
-        <summary>Aktualizacja firmware (OTA)</summary>
+        <summary>Aktualizacja firmware</summary>
         <div class="ota-body">
           <input type="file" accept=".gbl" class="ota-file">
           <div class="ota-info fine"></div>
           <div class="progress"><div class="bar"></div></div>
-          <button class="btn small primary b-ota" disabled>Wgraj</button>
+          <button class="btn small b-ota" disabled>Wgraj</button>
         </div>
       </details>
     </div>

@@ -50,10 +50,12 @@ $$('.tabbar button').forEach((b) => b.addEventListener('click', () => {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${b.dataset.tab}`));
   if (b.dataset.tab === 'sessions') renderSessions();
   if (b.dataset.tab === 'cal') renderCalStatus();
+  window.scrollTo(0, 0);
 }));
 
 // ---------------------------------------------------------------- charts / 3D
-const accColors = ['#ff5d73', '#c8ff2e', '#47b4ff'];
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const accColors = [css('--x'), css('--y'), css('--z')];
 const chartAcc = new StripChart($('#chartAcc'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-2, 2], unit: 'g' });
 const chartGyr = new StripChart($('#chartGyr'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-200, 200], unit: '°/s' });
 const view = new BootView($('#boot3d'));
@@ -78,7 +80,7 @@ function loadCal(uid) {
 function saveCal(uid, c) { localStorage.setItem(`cal:${uid}`, JSON.stringify(c)); }
 
 // ---------------------------------------------------------------- devices
-function deviceSideName(d) { return d.side === 1 ? 'Lewy' : d.side === 2 ? 'Prawy' : 'nieprzypisany'; }
+function deviceSideName(d) { return d.side === 1 ? 'Lewy' : d.side === 2 ? 'Prawy' : 'Nieprzypisany'; }
 
 async function addDevice(dev) {
   if (state.devices.find((d) => d.id === dev.id && d.state !== 'disconnected')) return;
@@ -150,15 +152,16 @@ function renderDevices() {
     const sk = sideKey(d.side);
     if (sk) el.classList.add(sk);
     $('.dev-name', el).textContent = `${d.name}${d.simulated ? ' (symulacja)' : ''}`;
-    $('.dev-sub', el).textContent = `${deviceSideName(d)} · UID ${d.info?.uid ?? '?'} · ${d.calibration ? 'skalibrowany' : 'brak kalibracji'}`;
+    $('.dev-side', el).textContent = deviceSideName(d);
+    $('.dev-more', el).textContent = `, ${d.calibration ? 'skalibrowany' : 'bez kalibracji'}. Numer ${d.info?.uid ?? '?'}`;
     const conn = $('.conn', el);
     conn.textContent = { connected: 'połączony', connecting: 'łączenie…', reconnecting: 'ponowne łączenie…', disconnected: 'rozłączony' }[d.state] ?? d.state;
     conn.className = `conn ${d.state}`;
     const st = d.status;
-    $('.batt', el).textContent = st ? `${st.batteryPct}% · ${(st.batteryMv / 1000).toFixed(2)} V` : '--';
-    $('.fw', el).textContent = d.info ? `${d.info.fw}` : '--';
-    $('.temp', el).textContent = st ? `${st.tempC.toFixed(1)}°C` : '--';
-    $('.clk', el).textContent = d.clock?.valid ? `${d.clock.driftPpm.toFixed(0)} ppm · RTT ${d.clock.bestRttMs.toFixed(0)} ms` : '--';
+    $('.batt', el).textContent = st ? `${st.batteryPct}%, ${(st.batteryMv / 1000).toFixed(2)} V` : '–';
+    $('.fw', el).textContent = d.info ? `${d.info.fw}` : '–';
+    $('.temp', el).textContent = st ? `${st.tempC.toFixed(1)} °C` : '–';
+    $('.clk', el).textContent = d.clock?.valid ? `${d.clock.driftPpm.toFixed(0)} ppm, ${d.clock.bestRttMs.toFixed(0)} ms` : '–';
     $$('.side-seg button', el).forEach((b) => {
       b.classList.toggle('on', Number(b.dataset.side) === d.side);
       b.addEventListener('click', async () => {
@@ -276,7 +279,9 @@ function onPacket(dev, pkt) {
   while (lv.t.length && lv.t[0] < lv.t[lv.t.length - 1] - 60000) { lv.t.shift(); lv.roll.shift(); lv.g.shift(); }
   if (out) {
     view.set(sk, out.q);
-    $(sk === 'left' ? '#edgeL' : '#edgeR').textContent = Math.abs(out.roll).toFixed(0);
+    const el = $(sk === 'left' ? '#edgeL' : '#edgeR');
+    el.classList.remove('none');
+    el.textContent = Math.abs(out.roll).toFixed(0);
   }
 }
 
@@ -326,7 +331,7 @@ setInterval(() => {
   if (!res.ok) return;
   $('#stTurns').textContent = res.summary.turnCount;
   $('#stLR').textContent = `${res.summary.leftTurns} / ${res.summary.rightTurns}`;
-  $('#stG').textContent = res.summary.peakG ? res.summary.peakG.toFixed(1) : '--';
+  $('#stG').textContent = res.summary.peakG ? res.summary.peakG.toFixed(1) : '–';
 }, 2000);
 
 setInterval(() => {
@@ -345,7 +350,7 @@ function showRecording(on) {
   const b = $('#btnRecord');
   clearInterval(recTimer);
   b.classList.toggle('recording', on);
-  $('.txt', b).textContent = on ? 'STOP' : 'START';
+  $('.txt', b).textContent = on ? 'Stop' : 'Start';
   $('#recBadge').hidden = !on;
   if (!on) return;
   recTimer = setInterval(() => {
@@ -404,9 +409,9 @@ $('#btnRecord').addEventListener('click', async () => {
       const off = [...state.recorder.recs.values()].filter((r) => r.device?.state !== 'connected').map((r) => r.meta.name);
       if (off.length && !confirm(`${off.join(', ')}: brak połączenia. Dane z ostatniej przerwy są jeszcze w czujniku i przepadną, jeśli zakończysz teraz. Zakończyć mimo to?`)) return;
       clearInterval(recTimer);
-      $('.txt', b).textContent = 'ZAPIS…';
+      $('.txt', b).textContent = 'Zapisuję…';
       const session = await state.recorder.stop(state.devices, {
-        onProgress: (p) => { $('.txt', b).textContent = `ZAPIS ${Math.floor((100 * p.got) / p.total)}%`; },
+        onProgress: (p) => { $('.txt', b).textContent = `Zapisuję… ${Math.floor((100 * p.got) / p.total)}%`; },
       });
       showRecording(false);
       await storeSession(session);
@@ -452,20 +457,20 @@ async function renderSessions() {
   $('#sessionDetail').hidden = true;
   list.hidden = false;
   let items = [];
-  try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<div class="card">Błąd bazy: ${errText(e)}</div>`; return; }
-  if (!items.length) { list.innerHTML = '<div class="card fine">Brak zapisanych sesji. Nagraj pierwszą na karcie „Na żywo”.</div>'; return; }
-  list.innerHTML = '';
+  try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<h1>Sesje</h1><p class="bad">Błąd bazy: ${errText(e)}</p>`; return; }
+  if (!items.length) { list.innerHTML = '<h1>Sesje</h1><p>Nie ma jeszcze żadnych nagrań. Pierwsze zrobisz na karcie „Na żywo”.</p>'; return; }
+  list.innerHTML = '<h1>Sesje</h1>';
   for (const s of items) {
-    const el = document.createElement('div');
-    el.className = 'card session-item';
+    const el = document.createElement('button');
+    el.className = 'session-item';
     const dur = `${Math.floor(s.durationS / 60)}:${String(Math.floor(s.durationS % 60)).padStart(2, '0')}`;
-    el.innerHTML = `<div><div class="t">${s.name}</div><div class="fine">${dur} · ${s.devices.length} czujnik(i) · skręty: ${s.summary?.turnCount ?? '–'}</div></div><button class="btn small">Otwórz</button>`;
-    $('button', el).addEventListener('click', () => openSession(s.id));
+    el.innerHTML = `<span><span class="t">${s.name}</span><span class="fine">${dur}, skręty: ${s.summary?.turnCount ?? '–'}, czujniki: ${s.devices.length}</span></span>`;
+    el.addEventListener('click', () => openSession(s.id));
     list.appendChild(el);
   }
 }
 
-const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : '–');
+const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d).replace(/^-(0(\.0+)?)$/, '$1') : '–');   // no "-0"
 async function openSession(id) {
   const s = await sessionsDb.get(id);
   const { processed, analysis } = processSession(s);
@@ -473,12 +478,13 @@ async function openSession(id) {
   $('#sessionList').hidden = true;
   det.hidden = false;
   const m = analysis.ok ? analysis.summary : null;
-  const exp = (k) => (METRIC_INFO[k]?.experimental ? '<span class="exp">EKSPERYMENT</span>' : '');
+  const exp = (k) => (METRIC_INFO[k]?.experimental ? '<span class="exp">eksperymentalne</span>' : '');
   const metric = (label, val, key) => `<div class="metric"><span class="k">${label}${exp(key)}</span><span class="v">${val}</span></div>`;
   det.innerHTML = `
-    <div class="row space"><h3>${s.name}</h3><button class="btn small ghost" id="bBack">← Wróć</button></div>
-    <div class="fine">${s.devices.map((d) => `${['?', 'L', 'P'][d.side] ?? '?'}: ${d.seq.length} próbek, braki ${d.missing}, dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm`).join(' · ')}</div>
-    ${m ? `<div class="metric-grid">
+    <button class="link back" id="bBack">Wszystkie sesje</button>
+    <h1 style="margin-top:4px">${s.name}</h1>
+    ${s.devices.map((d) => `<p class="fine">${['Czujnik', 'Lewy', 'Prawy'][d.side] ?? 'Czujnik'}: ${d.seq.length} próbek, braki ${d.missing}, dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</p>`).join('')}
+    ${m ? `<div class="metrics">
       ${metric('Skręty', `${m.turnCount} <small>(L ${m.leftTurns} / P ${m.rightTurns})</small>`, 'turnCount')}
       ${metric('Śr. czas skrętu', `${fmt(m.meanTurnDuration, 2)} s`, 'turnDuration')}
       ${metric('Maks. kąt L / P', `${fmt(m.maxEdgeL)}° / ${fmt(m.maxEdgeR)}°`, 'maxEdge')}
@@ -489,11 +495,11 @@ async function openSession(id) {
       ${metric('Maks. przeciążenie', `${fmt(m.peakG, 1)} g`, 'peakG')}
       ${metric('Rytm (zmienność)', `${fmt(m.rhythmCV, 0)} %`, 'rhythm')}
       ${metric('Płynność', `${fmt(m.smoothness * 100, 0)}/100`, 'smoothness')}
-    </div>` : `<p class="fine">Za mało danych do analizy (${analysis.reason}).</p>`}
-    <div class="chart-label">Kąt wychylenia [°] <i style="color:var(--left)">L</i><i style="color:var(--right)">P</i></div>
+    </div>` : `<p style="margin:24px 0">Za mało danych do analizy (${analysis.reason}).</p>`}
+    <div class="chart-label">Kąt wychylenia, ° <i class="sl">lewy</i><i class="sr">prawy</i></div>
     <canvas id="sessChart" class="chart tall"></canvas>
-    <p class="fine">Kąty są estymacją wychylenia buta względem pionu. Nacisk na narty i balans ciała nie są mierzone. Wskaźniki oznaczone EKSPERYMENT nie zostały zwalidowane.</p>
-    <div class="row gap wrap"><button class="btn primary" id="bCsv">Eksport CSV</button><button class="btn ghost" id="bDel">Usuń</button></div>`;
+    <p class="fine">Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone. Wskaźniki eksperymentalne nie zostały jeszcze sprawdzone na stoku.</p>
+    <div class="row space actions"><button class="btn primary" id="bCsv">Eksport CSV</button><button class="link danger" id="bDel">Usuń sesję</button></div>`;
   $('#bBack').addEventListener('click', renderSessions);
   $('#bDel').addEventListener('click', async () => {
     if (!confirm('Usunąć tę sesję z telefonu? Tej operacji nie można cofnąć.')) return;
@@ -501,8 +507,9 @@ async function openSession(id) {
     renderSessions();
   });
   $('#bCsv').addEventListener('click', () => exportCsv(s, processed));
-  const series = s.devices.map((d, i) => ({ t: d.t, values: processed[i].roll, color: d.side === 2 ? '#ff7a1a' : '#3aa0ff' }));
+  const series = s.devices.map((d, i) => ({ t: d.t, values: processed[i].roll, color: css(d.side === 2 ? '--right' : '--left') }));
   const t = s.devices.reduce((a, d) => (d.t.length > a.length ? d.t : a), []);
+  window.scrollTo(0, 0);
   drawSessionChart($('#sessChart'), { t, series, unit: '°', markers: (analysis.turns ?? []).map((x) => ({ t0: x.tStart, t1: x.tEnd })) });
 }
 
@@ -540,10 +547,10 @@ renderCalSteps();
 
 function renderCalStatus() {
   const el = $('#calStatus');
-  if (!state.devices.length) { el.innerHTML = '<p class="fine">Połącz czujniki na karcie „Czujniki”.</p>'; return; }
-  el.innerHTML = '<h3>Stan kalibracji</h3>' + state.devices.map((d) => {
+  if (!state.devices.length) { el.innerHTML = '<p>Najpierw połącz czujniki na karcie „Czujniki”.</p>'; return; }
+  el.innerHTML = '<h2>Stan kalibracji</h2>' + state.devices.map((d) => {
     const c = d.calibration;
-    return `<div class="fine">${d.name} (${deviceSideName(d)}): ${c ? `zapisana ${new Date(c.time * 1000).toLocaleString()}` : 'brak – orientacja liczona w osiach czujnika'}</div>`;
+    return `<p>${d.name} (${deviceSideName(d).toLowerCase()}): ${c ? `zapisana ${new Date(c.time * 1000).toLocaleString()}` : 'brak, kąty liczone w osiach czujnika'}</p>`;
   }).join('');
 }
 
@@ -564,7 +571,7 @@ async function countdown(panel, step) {
     panel.innerHTML = `<div class="big">${step.title}</div><p>${step.text}</p><div class="countdown">${i}</div>`;
     await new Promise((r) => setTimeout(r, 1000));
   }
-  panel.innerHTML = `<div class="big">${step.title}</div><p>${step.text}</p><div class="countdown">TERAZ</div>`;
+  panel.innerHTML = `<div class="big">${step.title}</div><p>${step.text}</p><div class="countdown">Teraz</div>`;
 }
 
 $('#btnCalReset').addEventListener('click', () => {
@@ -713,7 +720,7 @@ if (native?.update) {
   };
   btn.addEventListener('click', async () => {
     if (!found) { await check(true); return; }
-    if (state.recorder.active) { alert('Najpierw zakończ nagrywanie (STOP).'); return; }
+    if (state.recorder.active) { alert('Najpierw zakończ nagrywanie.'); return; }
     if (busy) return;
     busy = true; btn.disabled = true; bar.hidden = false;
     try {
@@ -730,7 +737,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22e';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22f';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

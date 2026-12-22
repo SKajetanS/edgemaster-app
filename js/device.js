@@ -273,8 +273,8 @@ export class EdgeMasterDevice extends EventTarget {
   logStop() { return this.cmd(P.CMD.LOG_STOP); }
   logErase() { return this.cmd(P.CMD.LOG_ERASE); }
   /** `hold`: promise that settles when the range has arrived. Until then nothing else is written:
-   *  firmware up to 0.1.3 can lose the answer to a write while its transmit buffers are full of
-   *  back-fill data, and iOS drops the link 30 s later. */
+   *  firmware up to 0.1.3 loses the answer to a write while its transmit buffers are full of
+   *  back-fill data, and iOS drops the link 30 s later (fixed in 0.1.4). */
   backfill(from, to, hold = null) { return this.cmd(P.CMD.BACKFILL, P.u32(from, to), { onSend: () => { this.hold = hold; } }); }
   identify(seconds = 4) { return this.cmd(P.CMD.IDENTIFY, new Uint8Array([seconds])); }
   async setSide(side) { await this.cmd(P.CMD.SET_SIDE, new Uint8Array([side])); this.side = side; if (this.info) this.info.side = side; }

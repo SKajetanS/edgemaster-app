@@ -2418,6 +2418,8 @@
     }
   };
   if (Capacitor.isNativePlatform()) {
+    if (Capacitor.isPluginAvailable("SystemBars")) SystemBars.setStyle({ style: "LIGHT" }).catch(() => {
+    });
     Object.defineProperty(navigator, "bluetooth", { value: bluetooth, configurable: true });
     window.EdgeMasterNative = {
       update: createUpdater({
