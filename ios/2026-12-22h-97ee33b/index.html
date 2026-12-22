@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#8fb2da">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>EdgeMaster</title>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='150 134 724 724'%3E%3Cpath d='M160 784 512 208 620 384 513 784Z' fill='%230b62d6'/%3E%3Cpath d='M597 784 685 490 864 784Z' fill='%23e05a00'/%3E%3C/svg%3E">
+</head>
+<body>
+  <div id="banner" class="banner" role="status" hidden></div>
+
+  <main>
+    <!-- LIVE -->
+    <section id="tab-live" class="tab active">
+      <div class="stage">
+        <canvas id="boot3d"></canvas>
+        <header class="stage-top">
+          <div class="brand"><svg viewBox="150 190 724 604" aria-hidden="true"><path fill="var(--left)" d="M160 784 512 208 620 384 513 784Z"/><path fill="var(--logo2)" d="M597 784 685 490 864 784Z"/></svg>EdgeMaster</div>
+          <span id="simBadge" hidden>Symulacja</span>
+        </header>
+      </div>
+
+      <div class="ride">
+        <div class="notice" id="pendingRec" hidden>
+          <h2>Niezakończone nagranie</h2>
+          <p id="pendingText"></p>
+          <button id="btnPending" class="btn">Zapisz bez czujnika</button>
+        </div>
+
+        <div id="noSensors" class="empty">
+          <h2>Połącz czujniki</h2>
+          <p>Zamocuj je na butach i miej telefon w pobliżu. Kąty nart pojawią się tutaj od razu po połączeniu.</p>
+        </div>
+
+        <div id="angles" hidden>
+          <div class="edges">
+            <div class="edge left"><span class="lbl">Lewa</span><span class="num"><span id="edgeL" class="val none">brak czujnika</span><span class="unit">°</span></span></div>
+            <div class="edge right"><span class="lbl">Prawa</span><span class="num"><span id="edgeR" class="val none">brak czujnika</span><span class="unit">°</span></span></div>
+          </div>
+          <div class="gauge" aria-hidden="true">
+            <div class="half left"><i class="fill" id="fillL"></i><i class="peak" id="peakL" hidden></i></div>
+            <div class="half right"><i class="fill" id="fillR"></i><i class="peak" id="peakR" hidden></i></div>
+          </div>
+          <div class="scale" aria-hidden="true"><span>60</span><span>40</span><span>20</span><span>0</span><span>20</span><span>40</span><span>60</span></div>
+        </div>
+
+        <div class="stats" id="liveStats">
+          <div><span class="v" id="stDur">0:00</span><span class="k">czas</span></div>
+          <div><span class="v" id="stTurns">0</span><span class="k">skręty</span></div>
+          <div><span class="v" id="stG">–</span><span class="k">maks. g</span></div>
+        </div>
+
+        <details id="signals">
+          <summary>Sygnały z czujnika</summary>
+          <div class="seg" id="chartSide">
+            <button data-side="left" class="on">Lewy</button><button data-side="right">Prawy</button>
+          </div>
+          <div class="chart-label">Przyspieszenie, g <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
+          <canvas id="chartAcc" class="chart"></canvas>
+          <div class="chart-label">Prędkość kątowa, °/s <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
+          <canvas id="chartGyr" class="chart"></canvas>
+          <p class="fine">Skręty w lewo / w prawo: <span id="stLR">0 / 0</span>. Próbki w nagraniu: <span id="stSamples">0</span>, braki: <span id="stMissing">0</span>.</p>
+        </details>
+        <p class="fine">Kąt buta względem pionu, szacowany. Kreska na skali to największy kąt z ostatniej minuty.</p>
+      </div>
+
+      <div class="record-bar">
+        <button id="btnRecord" class="btn-record"><span class="txt">Połącz czujnik</span></button>
+      </div>
+    </section>
+
+    <!-- SESSIONS -->
+    <section id="tab-sessions" class="tab page">
+      <div id="sessionList"></div>
+      <div id="sessionDetail" hidden></div>
+    </section>
+
+    <!-- CALIBRATION (opened from the sensors tab) -->
+    <section id="tab-cal" class="tab page">
+      <button class="link back" data-go="dev">Czujniki</button>
+      <h1>Kalibracja</h1>
+      <p>Czujnik może być zamocowany pod dowolnym kątem. Kilka prostych ruchów wystarczy, żeby aplikacja rozpoznała, gdzie jest góra i gdzie dziób narty.</p>
+      <div class="group">
+        <ol id="calSteps" class="steps"></ol>
+        <div id="calPanel" class="cal-panel"></div>
+      </div>
+      <button id="btnCalStart" class="btn primary wide">Rozpocznij</button>
+      <div class="group pad" id="calStatus"></div>
+      <button id="btnCalReset" class="link danger">Wyczyść kalibrację</button>
+    </section>
+
+    <!-- DEVICES -->
+    <section id="tab-dev" class="tab page">
+      <h1>Czujniki</h1>
+      <div id="deviceList"></div>
+      <div class="row gap">
+        <button id="btnAdd" class="btn primary grow">Dodaj czujnik</button>
+        <button id="btnSim" class="btn">Symulacja</button>
+      </div>
+      <p id="btSupport" class="fine"></p>
+
+      <div class="group">
+        <button class="line-btn" data-go="cal"><span>Kalibracja</span><span class="side-note" id="calShort"></span></button>
+        <details>
+          <summary>Dziennik</summary>
+          <pre id="log" class="log"></pre>
+        </details>
+      </div>
+
+      <div id="updCard" hidden>
+        <h2>Aktualizacja aplikacji</h2>
+        <div class="group pad">
+          <p id="updText"></p>
+          <div class="progress" id="updBar" hidden><div class="bar"></div></div>
+          <button id="btnUpd" class="btn">Sprawdź aktualizacje</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-tab="live" class="on"><svg viewBox="0 0 24 24"><path class="solid" d="M2 20 11 5.200 13.900 9.800 11.100 20Z"/><path class="solid" d="M13.300 20 15.600 12.500 20.200 20Z"/></svg>Jazda</button>
+    <button data-tab="sessions"><svg viewBox="0 0 24 24"><path d="M8 3c-6 5 8 6 3.500 11C9.500 16.300 8.500 18 9.500 21"/><path d="M13.500 3c-6 5 8 6 3.500 11-2 2.300-3 4-2 7"/></svg>Przejazdy</button>
+    <button data-tab="dev"><svg viewBox="0 0 24 24"><rect x="4" y="9" width="9" height="12" rx="2.500"/><path d="M12.500 5.500a6 6 0 0 1 6 6M12.500 2a9.500 9.500 0 0 1 9.500 9.500"/></svg>Czujniki</button>
+  </nav>
+
+  <template id="tplDevice">
+    <div class="group device">
+      <div class="dev-head">
+        <div><div class="dev-name"></div><div class="conn"></div></div>
+        <div class="batt"></div>
+      </div>
+      <div class="dev-act">
+        <div class="seg side-seg"><button data-side="1">Lewy</button><button data-side="2">Prawy</button></div>
+        <button class="btn b-ident">Mignij</button>
+      </div>
+      <details>
+        <summary>Szczegóły i firmware</summary>
+        <dl class="facts">
+          <div><dt>Firmware</dt><dd class="fw">–</dd></div>
+          <div><dt>Temperatura</dt><dd class="temp">–</dd></div>
+          <div><dt>Napięcie baterii</dt><dd class="volt">–</dd></div>
+          <div><dt>Zegar</dt><dd class="clk">–</dd></div>
+          <div><dt>Numer</dt><dd class="uid">–</dd></div>
+        </dl>
+        <div class="ota-body">
+          <label class="fine">Nowy firmware (plik .gbl)<input type="file" accept=".gbl" class="ota-file"></label>
+          <div class="ota-info fine"></div>
+          <div class="progress"><div class="bar"></div></div>
+          <button class="btn b-ota" disabled>Wgraj firmware</button>
+        </div>
+      </details>
+      <button class="line-btn plain b-disc">Rozłącz</button>
+    </div>
+  </template>
+
+  <script src="js/native.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

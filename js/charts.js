@@ -54,13 +54,13 @@ export class StripChart {
     const y = (val) => H - pad - ((val - lo) / (hi - lo)) * (H - 2 * pad);
     const x = (tt) => ((tt - t0) / (this.windowS * 1000)) * W;
     // grid + zero
-    ctx.strokeStyle = '#eef0f2';
+    ctx.strokeStyle = '#e9f0f6';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let s = 1; s < this.windowS; s++) { const xx = Math.round(x(last - s * 1000)) + 0.5; ctx.moveTo(xx, 0); ctx.lineTo(xx, H); }
     ctx.stroke();
     if (lo < 0 && hi > 0) {
-      ctx.strokeStyle = '#c9cdd3';
+      ctx.strokeStyle = '#b9c6d2';
       ctx.beginPath(); ctx.moveTo(0, Math.round(y(0)) + 0.5); ctx.lineTo(W, Math.round(y(0)) + 0.5); ctx.stroke();
     }
     ctx.lineWidth = 1.6 * dpr;
@@ -80,7 +80,7 @@ export class StripChart {
       }
       ctx.stroke();
     });
-    ctx.fillStyle = '#5f6772';
+    ctx.fillStyle = '#566877';
     ctx.font = `${12 * dpr}px -apple-system, "Segoe UI", sans-serif`;
     ctx.fillText(`${hi.toFixed(hi >= 10 ? 0 : 1)} ${this.unit}`, 0, 12 * dpr);
     ctx.fillText(`${lo.toFixed(Math.abs(lo) >= 10 ? 0 : 1)}`, 0, H - 4 * dpr);
@@ -104,9 +104,9 @@ export function drawSessionChart(canvas, { t, series, markers = [], unit = '' })
   const x = (tt) => ((tt - t0) / (t1 - t0 || 1)) * W;
   const top = 20 * dpr;   // room for the scale label
   const y = (v) => H - 2 * dpr - ((v - lo) / (hi - lo)) * (H - top - 2 * dpr);
-  ctx.fillStyle = '#f4f5f6';
+  ctx.fillStyle = '#e9f0f6';
   for (const mk of markers) ctx.fillRect(x(mk.t0), top, Math.max(1, x(mk.t1) - x(mk.t0)), H - top);
-  ctx.strokeStyle = '#c9cdd3';
+  ctx.strokeStyle = '#b9c6d2';
   ctx.beginPath(); ctx.moveTo(0, y(0)); ctx.lineTo(W, y(0)); ctx.stroke();
   ctx.lineWidth = 1.4 * dpr;
   for (const s of series) {
@@ -119,7 +119,7 @@ export function drawSessionChart(canvas, { t, series, markers = [], unit = '' })
     }
     ctx.stroke();
   }
-  ctx.fillStyle = '#5f6772';
+  ctx.fillStyle = '#566877';
   ctx.font = `${12 * dpr}px -apple-system, "Segoe UI", sans-serif`;
   ctx.fillText(`±${m.toFixed(0)} ${unit}`, 0, 12 * dpr);
 }

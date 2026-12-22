@@ -24,6 +24,7 @@ const state = {
   recorder: new Recorder(),
   recStart: 0,
   capture: null,               // calibration capture {until, data: Map(id -> samples[])}
+  count: { from: Infinity, until: 0, left: 0, right: 0, g: 0 },   // turns of the current recording; from = Infinity: not counting
   bg: null,                    // reception while the app is hidden {since, n, last, maxGap}
 };
 state.recorder.journal = recordingJournal;
@@ -38,20 +39,26 @@ function log(msg) {
 // Anything not caught elsewhere still reaches the on-screen log (no devtools on iPhone).
 window.addEventListener('unhandledrejection', (e) => log(`Nieobsłużony błąd: ${errText(e.reason)}`));
 window.addEventListener('error', (e) => log(`Błąd skryptu: ${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
-function banner(text) {
+let bannerTimer = null;
+function banner(text, seconds = 0) {
   const b = $('#banner');
+  clearTimeout(bannerTimer);
   b.hidden = !text;
   b.textContent = text || '';
+  if (text && seconds) bannerTimer = setTimeout(() => banner(''), seconds * 1000);
 }
 
 // ---------------------------------------------------------------- tabs
-$$('.tabbar button').forEach((b) => b.addEventListener('click', () => {
-  $$('.tabbar button').forEach((x) => x.classList.toggle('on', x === b));
-  $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${b.dataset.tab}`));
-  if (b.dataset.tab === 'sessions') renderSessions();
-  if (b.dataset.tab === 'cal') renderCalStatus();
+function showTab(name) {
+  const main = name === 'cal' ? 'dev' : name;   // calibration belongs to the sensors tab
+  $$('.tabbar button').forEach((x) => x.classList.toggle('on', x.dataset.tab === main));
+  $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
+  if (name === 'sessions') renderSessions();
+  if (name === 'cal') renderCalStatus();
   window.scrollTo(0, 0);
-}));
+}
+$$('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$$('[data-go]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.go)));
 
 // ---------------------------------------------------------------- charts / 3D
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -59,11 +66,13 @@ const accColors = [css('--x'), css('--y'), css('--z')];
 const chartAcc = new StripChart($('#chartAcc'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-2, 2], unit: 'g' });
 const chartGyr = new StripChart($('#chartGyr'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-200, 200], unit: '°/s' });
 const view = new BootView($('#boot3d'));
+view.showcase(true);
 $$('#chartSide button').forEach((b) => b.addEventListener('click', () => {
   state.chartSide = b.dataset.side;
   $$('#chartSide button').forEach((x) => x.classList.toggle('on', x === b));
   chartAcc.clear(); chartGyr.clear();
 }));
+$('#signals').addEventListener('toggle', () => { chartAcc.dirty = chartGyr.dirty = true; });
 
 function frame() {
   chartAcc.draw();
@@ -123,11 +132,15 @@ $('#btnAdd').addEventListener('click', async () => {
     log('Wybór czujnika...');
     dev = await EdgeMasterDevice.request(log);
     log(`Wybrano ${dev.name}, łączenie...`);
+    banner(`${dev.name}: łączę…`);
     await addDevice(dev);
+    banner('');
   } catch (e) {
+    if (!dev && !EdgeMasterDevice.supported()) banner('Ta przeglądarka nie obsługuje Bluetooth. Użyj aplikacji EdgeMaster albo Bluefy.', 8);
     if (!dev) log(`Nie wybrano czujnika (${errText(e)})`);
     else {
       log(`Błąd połączenia: ${errText(e)}`);
+      banner(`Nie udało się połączyć z ${dev.name}. Podejdź bliżej i spróbuj jeszcze raz.`, 8);
       dev.disconnect().catch(() => {});
     }
   }
@@ -143,61 +156,72 @@ $('#btSupport').textContent = EdgeMasterDevice.supported()
   ? (native ? 'Aplikacja iPhone: Bluetooth działa także przy zablokowanym ekranie.' : 'Web Bluetooth dostępny. Na iPhonie użyj przeglądarki Bluefy.')
   : 'Ta przeglądarka nie obsługuje Web Bluetooth. Na iPhonie otwórz stronę w Bluefy; na PC w Chrome/Edge.';
 
+const GAUGE_MAX = 60;   // degrees at the end of the scale
+const gauge = (deg) => Math.min(Math.abs(deg), GAUGE_MAX) / GAUGE_MAX;
 /** The big angles never show an old value as if it were current. */
 function renderSides() {
+  $('#angles').hidden = !state.devices.length;
+  $('#noSensors').hidden = state.devices.length > 0;
+  view.showcase(!state.devices.length);
   for (const sk of ['left', 'right']) {
     const d = state.devices.find((x, i) => (sideKey(x.side) ?? (i === 0 ? 'left' : 'right')) === sk);
     if (d?.state === 'connected') continue;
-    const el = $(sk === 'left' ? '#edgeL' : '#edgeR');
+    const S = sk === 'left' ? 'L' : 'R', el = $(`#edge${S}`);
     el.classList.add('none');
     el.textContent = d ? 'brak sygnału' : 'brak czujnika';
+    $(`#fill${S}`).style.transform = 'scaleX(0)';
+    $(`#peak${S}`).hidden = true;
     view.clear(sk);
   }
+}
+
+// One panel per sensor, updated in place: an open section or a firmware upload in
+// progress must survive the status message that arrives every 15 s.
+const devPanels = new Map();
+function devicePanel(d) {
+  const el = $('#tplDevice').content.firstElementChild.cloneNode(true);
+  $$('.side-seg button', el).forEach((b) => b.addEventListener('click', async () => {
+    const s = Number(b.dataset.side);
+    try {
+      // the other sensor takes the opposite side
+      await d.setSide(s);
+      for (const o of state.devices) if (o !== d && o.side === s) await o.setSide(s === 1 ? 2 : 1);
+      if (d.calibration) { d.calibration.side = s; saveCal(d.id, d.calibration); }
+    } catch (e) { log(errText(e)); }
+    renderDevices();
+  }));
+  $('.b-ident', el).addEventListener('click', () => d.identify(4).catch((e) => log(errText(e))));
+  $('.b-disc', el).addEventListener('click', async () => {
+    await d.disconnect();
+    state.devices = state.devices.filter((x) => x !== d);
+    renderDevices();
+    updateRecordButton();
+  });
+  setupOta(el, d);
+  return el;
 }
 
 function renderDevices() {
   renderSides();
   const list = $('#deviceList');
-  const tpl = $('#tplDevice');
-  list.innerHTML = '';
+  for (const [d, el] of devPanels) if (!state.devices.includes(d)) { el.remove(); devPanels.delete(d); }
   for (const d of state.devices) {
-    const el = tpl.content.firstElementChild.cloneNode(true);
-    const sk = sideKey(d.side);
-    if (sk) el.classList.add(sk);
+    if (!devPanels.has(d)) { devPanels.set(d, devicePanel(d)); list.appendChild(devPanels.get(d)); }
+    const el = devPanels.get(d), st = d.status;
     $('.dev-name', el).textContent = `${d.name}${d.simulated ? ' (symulacja)' : ''}`;
-    $('.dev-side', el).textContent = deviceSideName(d);
-    $('.dev-more', el).textContent = `, ${d.calibration ? 'skalibrowany' : 'bez kalibracji'}. Numer ${d.info?.uid ?? '?'}`;
     const conn = $('.conn', el);
-    conn.textContent = { connected: 'połączony', connecting: 'łączenie…', reconnecting: 'ponowne łączenie…', disconnected: 'rozłączony' }[d.state] ?? d.state;
+    conn.textContent = { connected: 'Połączony', connecting: 'Łączę…', reconnecting: 'Łączę ponownie…', disconnected: 'Rozłączony' }[d.state] ?? d.state;
     conn.className = `conn ${d.state}`;
-    const st = d.status;
-    $('.batt', el).textContent = st ? `${st.batteryPct}%, ${(st.batteryMv / 1000).toFixed(2)} V` : '–';
+    $('.batt', el).innerHTML = st ? `${st.batteryPct}%<small>bateria</small>` : '';
+    $('.volt', el).textContent = st ? `${(st.batteryMv / 1000).toFixed(2)} V` : '–';
     $('.fw', el).textContent = d.info ? `${d.info.fw}` : '–';
     $('.temp', el).textContent = st ? `${st.tempC.toFixed(1)} °C` : '–';
     $('.clk', el).textContent = d.clock?.valid ? `${d.clock.driftPpm.toFixed(0)} ppm, ${d.clock.bestRttMs.toFixed(0)} ms` : '–';
-    $$('.side-seg button', el).forEach((b) => {
-      b.classList.toggle('on', Number(b.dataset.side) === d.side);
-      b.addEventListener('click', async () => {
-        const s = Number(b.dataset.side);
-        try {
-          // the other sensor takes the opposite side
-          await d.setSide(s);
-          for (const o of state.devices) if (o !== d && o.side === s) await o.setSide(s === 1 ? 2 : 1);
-          if (d.calibration) { d.calibration.side = s; saveCal(d.id, d.calibration); }
-        } catch (e) { log(errText(e)); }
-        renderDevices();
-      });
-    });
-    $('.b-ident', el).addEventListener('click', () => d.identify(4).catch((e) => log(errText(e))));
-    $('.b-disc', el).addEventListener('click', async () => {
-      await d.disconnect();
-      state.devices = state.devices.filter((x) => x !== d);
-      renderDevices();
-      updateRecordButton();
-    });
-    setupOta(el, d);
-    list.appendChild(el);
+    $('.uid', el).textContent = d.info?.uid ?? '–';
+    $$('.side-seg button', el).forEach((b) => b.classList.toggle('on', Number(b.dataset.side) === d.side));
   }
+  const todo = state.devices.filter((d) => !d.calibration).length;
+  $('#calShort').textContent = !state.devices.length ? '' : todo ? 'do zrobienia' : 'gotowa';
 }
 
 // ---------------------------------------------------------------- OTA UI
@@ -292,9 +316,10 @@ function onPacket(dev, pkt) {
   while (lv.t.length && lv.t[0] < lv.t[lv.t.length - 1] - 60000) { lv.t.shift(); lv.roll.shift(); lv.g.shift(); }
   if (out) {
     view.set(sk, out.q);
-    const el = $(sk === 'left' ? '#edgeL' : '#edgeR');
+    const S = sk === 'left' ? 'L' : 'R', el = $(`#edge${S}`);
     el.classList.remove('none');
     el.textContent = Math.abs(out.roll).toFixed(0);
+    $(`#fill${S}`).style.transform = `scaleX(${gauge(out.roll).toFixed(3)})`;
   }
 }
 
@@ -340,11 +365,24 @@ setInterval(() => {
     $('#stMissing').textContent = miss;
   }
   if ((!boots.left && !boots.right) || document.hidden) return;
+  for (const [sk, S] of [['left', 'L'], ['right', 'R']]) {
+    const el = $(`#peak${S}`), on = boots[sk] && !$(`#edge${S}`).classList.contains('none');
+    el.hidden = !on;
+    if (on) el.style.setProperty('--at', `${(100 * gauge(boots[sk].roll.reduce((m, x) => Math.max(m, Math.abs(x)), 0))).toFixed(1)}%`);
+  }
   const res = analyzeSession(boots);
   if (!res.ok) return;
-  $('#stTurns').textContent = res.summary.turnCount;
-  $('#stLR').textContent = `${res.summary.leftTurns} / ${res.summary.rightTurns}`;
-  $('#stG').textContent = res.summary.peakG ? res.summary.peakG.toFixed(1) : '–';
+  // the buffers hold the last 60 s only, so finished turns are added up as they appear
+  const c = state.count;
+  for (const x of res.turns) {
+    if (x.tEnd <= c.until + 200 || x.tStart < c.from) continue;
+    c.until = x.tEnd;
+    c[x.dir]++;
+    c.g = Math.max(c.g, x.peakG);
+  }
+  $('#stTurns').textContent = c.left + c.right;
+  $('#stLR').textContent = `${c.left} / ${c.right}`;
+  $('#stG').textContent = c.g ? c.g.toFixed(1) : '–';
 }, 2000);
 
 setInterval(() => {
@@ -352,32 +390,33 @@ setInterval(() => {
 }, 15000);
 
 // ---------------------------------------------------------------- recording
+const recText = (t) => { $('.txt', $('#btnRecord')).textContent = t; };
+const canRecord = () => state.recorder.active || state.devices.some((d) => d.state === 'connected' || d.state === 'reconnecting');
 function updateRecordButton() {
   const b = $('#btnRecord');
-  if (state.recBusy) { b.disabled = true; return; }   // START/STOP in progress
-  const connected = state.devices.filter((d) => d.state === 'connected' || d.state === 'reconnecting');
-  b.disabled = !state.recorder.active && connected.length === 0;
+  b.disabled = !!state.recBusy;   // START/STOP in progress
+  if (!state.recBusy && !state.recorder.active) recText(canRecord() ? 'Nagraj przejazd' : 'Połącz czujnik');
 }
 let recTimer = null;
 function showRecording(on) {
   const b = $('#btnRecord');
   clearInterval(recTimer);
   b.classList.toggle('recording', on);
-  $('.txt', b).textContent = on ? 'Stop' : 'Start';
-  $('#recBadge').hidden = !on;
+  document.body.classList.toggle('is-recording', on);   // red dot on the tab bar
+  recText(on ? 'Zakończ przejazd' : 'Nagraj przejazd');
   if (!on) return;
-  recTimer = setInterval(() => {
+  const tick = () => {
     const s = Math.floor((hostNow() - state.recStart) / 1000);
-    const txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    $('#recTime').textContent = txt;
-    $('#stDur').textContent = txt;
-  }, 500);
+    $('#stDur').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  tick();
+  recTimer = setInterval(tick, 500);
 }
 async function storeSession(session) {
   try { processAndSummarise(session); } catch (e) { log(`Analiza sesji: ${errText(e)}`); }  // never lose raw data
   try { await sessionsDb.save(session); } catch (e) { state.recorder.pending = true; throw e; }  // journal kept, retried
   await state.recorder.clearJournal();
-  log(`Zapisano sesję ${session.name}: ${session.devices.map((d) => `${d.seq.length} próbek, braki ${d.missing}`).join(' | ')}`);
+  log(`Zapisano przejazd ${session.name}: ${session.devices.map((d) => `${d.seq.length} próbek, braki ${d.missing}`).join(' | ')}`);
 }
 
 // ---- recording left over from an app that was closed without STOP
@@ -393,6 +432,7 @@ function renderPending(meta = null) {
 async function continueRecording(dev) {
   renderPending();
   state.recStart = hostNow() - (Date.now() - state.recorder.startedAt.getTime());
+  state.count.from = state.recStart;
   showRecording(true);
   state.recorder.note(`recording continued with ${dev.name} (app restarted or sensor re-added)`);
   log(`${dev.name}: kontynuuję przerwane nagranie`);
@@ -408,6 +448,7 @@ state.recorder.restore().then((meta) => {
 $('#btnRecord').addEventListener('click', async () => {
   const b = $('#btnRecord');
   if (state.recBusy) return;
+  if (!canRecord()) { $('#btnAdd').click(); return; }
   state.recBusy = true;
   b.disabled = true;
   try {
@@ -416,23 +457,26 @@ $('#btnRecord').addEventListener('click', async () => {
       const devs = state.devices.filter((d) => d.state === 'connected');
       await state.recorder.start(devs, { odr: 0 });
       state.recStart = hostNow();
+      state.count = { from: state.recStart, until: 0, left: 0, right: 0, g: 0 };
       showRecording(true);
       log(`Nagrywanie: ${devs.length} czujnik(i), logowanie do flash włączone`);
     } else {
       const off = [...state.recorder.recs.values()].filter((r) => r.device?.state !== 'connected').map((r) => r.meta.name);
       if (off.length && !confirm(`${off.join(', ')}: brak połączenia. Dane z ostatniej przerwy są jeszcze w czujniku i przepadną, jeśli zakończysz teraz. Zakończyć mimo to?`)) return;
       clearInterval(recTimer);
-      $('.txt', b).textContent = 'Zapisuję…';
+      recText('Zapisuję…');
       const session = await state.recorder.stop(state.devices, {
-        onProgress: (p) => { $('.txt', b).textContent = `Zapisuję… ${Math.floor((100 * p.got) / p.total)}%`; },
+        onProgress: (p) => recText(`Zapisuję… ${Math.floor((100 * p.got) / p.total)}%`),
       });
       showRecording(false);
+      state.count.from = Infinity;   // the numbers stay next to the time of the finished run
       await storeSession(session);
       // keep live stream running for the view
       for (const d of state.devices) if (d.state === 'connected') d.startStream(0).catch(() => {});
     }
   } catch (e) {
     log(`Nagrywanie: ${errText(e)}`);
+    banner(`Nagrywanie: ${errText(e)}`, 10);
   } finally {
     state.recBusy = false;
     updateRecordButton();
@@ -470,17 +514,30 @@ async function renderSessions() {
   $('#sessionDetail').hidden = true;
   list.hidden = false;
   let items = [];
-  try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<h1>Sesje</h1><p class="bad">Błąd bazy: ${errText(e)}</p>`; return; }
-  if (!items.length) { list.innerHTML = '<h1>Sesje</h1><div class="block">Nie ma jeszcze żadnych nagrań. Pierwsze zrobisz na karcie „Na żywo”.</div>'; return; }
-  list.innerHTML = '<h1>Sesje</h1>';
+  try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<h1>Przejazdy</h1><p class="bad">Błąd bazy: ${errText(e)}</p>`; return; }
+  if (!items.length) { list.innerHTML = '<h1>Przejazdy</h1><div class="empty"><h2>Jeszcze nic tu nie ma</h2><p>Każdy przejazd nagrany na karcie „Jazda” pojawi się tutaj razem z analizą skrętów.</p></div>'; return; }
+  list.innerHTML = '<h1>Przejazdy</h1>';
+  let day = null, group = null;
   for (const s of items) {
-    const el = document.createElement('button');
+    const w = when(s.startedAt);
+    if (w.day !== day) {
+      day = w.day;
+      list.insertAdjacentHTML('beforeend', `<h2>${day}</h2><div class="group"></div>`);
+      group = list.lastElementChild;
+    }
+    const n = s.summary?.turnCount, el = document.createElement('button');
     el.className = 'session-item';
-    const dur = `${Math.floor(s.durationS / 60)}:${String(Math.floor(s.durationS % 60)).padStart(2, '0')}`;
-    el.innerHTML = `<span><span class="t">${s.name}</span><span class="fine">${dur}, skręty: ${s.summary?.turnCount ?? '–'}, czujniki: ${s.devices.length}</span></span>`;
+    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
     el.addEventListener('click', () => openSession(s.id));
-    list.appendChild(el);
+    group.appendChild(el);
   }
+}
+const duration = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`);
+const turnsWord = (n) => (n === 1 ? 'skręt' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'skręty' : 'skrętów');
+function when(iso) {
+  const d = new Date(iso), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  const date = d.toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+  return { day: days === 0 ? 'Dzisiaj' : days === 1 ? 'Wczoraj' : date, date, time: d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) };
 }
 
 const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d).replace(/^-(0(\.0+)?)$/, '$1') : '–');   // no "-0"
@@ -491,31 +548,43 @@ async function openSession(id) {
   $('#sessionList').hidden = true;
   det.hidden = false;
   const m = analysis.ok ? analysis.summary : null;
-  const exp = (k) => (METRIC_INFO[k]?.experimental ? '<span class="exp">eksperymentalne</span>' : '');
-  const metric = (label, val, key) => `<div class="metric"><span class="k">${label}${exp(key)}</span><span class="v">${val}</span></div>`;
+  const rows = m ? [
+    ['Skręty w lewo / w prawo', `${m.leftTurns} / ${m.rightTurns}`, 'turnCount'],
+    ['Średni czas skrętu', `${fmt(m.meanTurnDuration, 2)} s`, 'turnDuration'],
+    ['Maks. kąt, lewa / prawa', `${fmt(m.maxEdgeL)}° / ${fmt(m.maxEdgeR)}°`, 'maxEdge'],
+    ['Symetria nóg', `${fmt(m.legSymmetry, 0)}%`, 'symmetry'],
+    ['Symetria skrętów', `${fmt(m.turnSymmetry, 0)}%`, 'symmetry'],
+    ['Szybkość zmiany krawędzi', `${fmt(m.meanEdgeChangeRate)} °/s`, 'edgeChangeRate'],
+    ['Opóźnienie prawej nogi', `${fmt(m.meanEdgeLagMs)} ms`, 'edgeLag'],
+    ['Zmienność rytmu', `${fmt(m.rhythmCV, 0)}%`, 'rhythm'],
+    ['Płynność', `${fmt(m.smoothness * 100, 0)} / 100`, 'smoothness'],
+  ] : [];
+  const table = (experimental) => rows.filter(([, , k]) => !!METRIC_INFO[k]?.experimental === experimental)
+    .map(([label, val]) => `<div class="metric"><span class="k">${label}</span><span class="v">${val}</span></div>`).join('');
+  const w = when(s.startedAt);
+  const maxEdge = m ? Math.max(...[m.maxEdgeL, m.maxEdgeR].filter(Number.isFinite)) : NaN;
   det.innerHTML = `
-    <button class="link back" id="bBack">Wszystkie sesje</button>
-    <h1 style="margin-top:4px">${s.name}</h1>
-    <div class="block">${s.devices.map((d, i) => `<p style="margin:${i ? 6 : 0}px 0 0">${['Czujnik', 'Lewy', 'Prawy'][d.side] ?? 'Czujnik'}: ${d.seq.length} próbek, braki ${d.missing}, dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</p>`).join('')}</div>
-    ${m ? `<div class="block metrics">
-      ${metric('Skręty', `${m.turnCount} <small>(L ${m.leftTurns} / P ${m.rightTurns})</small>`, 'turnCount')}
-      ${metric('Śr. czas skrętu', `${fmt(m.meanTurnDuration, 2)} s`, 'turnDuration')}
-      ${metric('Maks. kąt L / P', `${fmt(m.maxEdgeL)}° / ${fmt(m.maxEdgeR)}°`, 'maxEdge')}
-      ${metric('Symetria nóg', `${fmt(m.legSymmetry, 0)} %`, 'symmetry')}
-      ${metric('Symetria skrętów L/P', `${fmt(m.turnSymmetry, 0)} %`, 'symmetry')}
-      ${metric('Szybkość zmiany krawędzi', `${fmt(m.meanEdgeChangeRate)} °/s`, 'edgeChangeRate')}
-      ${metric('Opóźnienie P względem L', `${fmt(m.meanEdgeLagMs)} ms`, 'edgeLag')}
-      ${metric('Maks. przeciążenie', `${fmt(m.peakG, 1)} g`, 'peakG')}
-      ${metric('Rytm (zmienność)', `${fmt(m.rhythmCV, 0)} %`, 'rhythm')}
-      ${metric('Płynność', `${fmt(m.smoothness * 100, 0)}/100`, 'smoothness')}
-    </div>` : `<div class="block">Za mało danych do analizy (${analysis.reason}).</div>`}
-    <div class="block"><div class="chart-label">Kąt wychylenia, ° <i class="sl">lewy</i><i class="sr">prawy</i></div>
-    <canvas id="sessChart" class="chart tall"></canvas>
-    <p class="fine">Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone. Wskaźniki eksperymentalne nie zostały jeszcze sprawdzone na stoku.</p>
-    <div class="row space actions"><button class="btn primary" id="bCsv">Eksport CSV</button><button class="link danger" id="bDel">Usuń sesję</button></div></div>`;
+    <button class="link back" id="bBack">Przejazdy</button>
+    <h1>${w.date}, ${w.time}</h1>
+    ${m ? `<div class="stats lead">
+      <div><span class="v">${m.turnCount}</span><span class="k">${turnsWord(m.turnCount)}</span></div>
+      <div><span class="v">${fmt(maxEdge)}°</span><span class="k">maks. kąt</span></div>
+      <div><span class="v">${fmt(m.peakG, 1)}</span><span class="k">maks. g</span></div>
+    </div>` : `<p>Za mało danych do analizy (${analysis.reason}).</p>`}
+    <div class="group pad"><div class="chart-label">Kąt wychylenia <i class="sl">lewa</i><i class="sr">prawa</i></div>
+    <canvas id="sessChart" class="chart tall"></canvas></div>
+    ${m ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
+    <h2>Technika, wskaźniki próbne</h2><div class="group metrics">${table(true)}</div>
+    <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone.</p>` : ''}
+    <h2>Nagranie</h2><div class="group metrics">
+      <div class="metric"><span class="k">Czas</span><span class="v">${duration(s.durationS)}</span></div>
+      ${s.devices.map((d) => `<div class="metric"><span class="k">${['Czujnik', 'Czujnik lewy', 'Czujnik prawy'][d.side] ?? 'Czujnik'}<span class="exp">dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</span></span><span class="v">${d.seq.length.toLocaleString('pl-PL')} próbek<span class="exp ${d.missing ? 'bad' : ''}">${d.missing ? `braki: ${d.missing}` : 'bez braków'}</span></span></div>`).join('')}
+    </div>
+    <button class="btn primary wide" id="bCsv">Eksportuj CSV</button>
+    <button class="link danger" id="bDel">Usuń przejazd</button>`;
   $('#bBack').addEventListener('click', renderSessions);
   $('#bDel').addEventListener('click', async () => {
-    if (!confirm('Usunąć tę sesję z telefonu? Tej operacji nie można cofnąć.')) return;
+    if (!confirm('Usunąć ten przejazd z telefonu? Tej operacji nie można cofnąć.')) return;
     await sessionsDb.delete(id);
     renderSessions();
   });
@@ -560,8 +629,8 @@ renderCalSteps();
 
 function renderCalStatus() {
   const el = $('#calStatus');
-  if (!state.devices.length) { el.innerHTML = '<p>Najpierw połącz czujniki na karcie „Czujniki”.</p>'; return; }
-  el.innerHTML = '<h2>Stan kalibracji</h2>' + state.devices.map((d) => {
+  if (!state.devices.length) { el.innerHTML = '<p>Najpierw połącz czujnik.</p>'; return; }
+  el.innerHTML = state.devices.map((d) => {
     const c = d.calibration;
     return `<p>${d.name} (${deviceSideName(d).toLowerCase()}): ${c ? `zapisana ${new Date(c.time * 1000).toLocaleString()}` : 'brak, kąty liczone w osiach czujnika'}</p>`;
   }).join('');
@@ -750,7 +819,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22g';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22h';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

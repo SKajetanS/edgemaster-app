@@ -1,18 +1,20 @@
-// 3D view of both boots + skis.
-// Primary: WebGL 1 renderer of models/ski-set.glb (made from assets/zestaw_komplet.glb by
-// tools/import-ski-model.mjs, ~210 KiB, ~7.7k triangles; left side only, the right one is
-// drawn mirrored) - no libraries, one draw call per material per boot, and it only redraws
-// when the orientation changed. Fallback (no WebGL / model failed to load):
-// the original canvas-2D box model.
+// 3D view of both boots + skis on a groomed piste.
+// Primary: WebGL 1 renderer of models/ski-set.glb (made from assets/v2_zestaw_komplet.glb by
+// tools/import-ski-model.mjs; left side only, the right one is drawn mirrored) - no
+// libraries, one draw call per material per boot, and it only redraws when the orientation
+// changed. Sky, ridge and snow are computed in one shader, no pictures.
+// Fallback (no WebGL / model failed to load): the original canvas-2D box model.
 // Orientation shown = roll and pitch from the fusion filter. Yaw is NOT shown: a 6-axis
 // IMU has no absolute heading reference, its yaw drifts.
 import { quat, m3 } from '../algorithms/math3d.js';
 
-const SIDE_COLORS = { left: [0.04, 0.38, 0.84], right: [0.82, 0.31, 0.0] };   // --left / --right in app.css
-const INACTIVE = [0.70, 0.73, 0.77];
-const GRID = [0.49, 0.61, 0.71];   // on --stage in app.css
+const SIDE_COLORS = { left: [0.005, 0.14, 0.72], right: [0.86, 0.13, 0.0] };   // linear; --left / --right in app.css
 const SNOW_Z = -4.0;        // cm, just under the ski base
 const BOOT_OFFSET_Y = 15;   // cm between boot centre and the middle (stance width / 2)
+
+const CAMERA = (aspect) => (aspect < 1.4
+  ? { eye: [-218, 30, 57], target: [0, 0, 32], fov: 0.54 }
+  : { eye: [-222, 34, 58], target: [0, 0, 27], fov: 0.46 });
 
 function rollPitchQuat(q) {
   const e = quat.toEuler(q);
@@ -29,7 +31,7 @@ export class BootView {
     };
     this.dirty = true;
     this.impl = null;
-    const gl = canvas.getContext('webgl', { antialias: true, alpha: true, powerPreference: 'low-power' });
+    const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' });
     if (!gl) { this.impl = new Canvas2DView(canvas); return; }
     this.impl = new GLView(gl);
     this.impl.load(modelUrl).then(() => { this.dirty = true; }).catch((e) => {
@@ -58,12 +60,26 @@ export class BootView {
     b.active = false;
     this.dirty = true;
   }
+  /** No sensors at all: the set is shown as a picture, level and in full colour. */
+  showcase(on) {
+    if (this.showcased === on) return;
+    this.showcased = on;
+    for (const side of ['left', 'right']) {
+      const b = this.boots[side];
+      if (on) Object.assign(b, { q: quat.identity(), active: false, roll: 0, pitch: 0 });
+      b.fade = on ? 0 : 0.72;
+    }
+    this.dirty = true;
+  }
   draw() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = Math.round(this.c.clientWidth * dpr), H = Math.round(this.c.clientHeight * dpr);
     if (!W || !H) return;   // hidden tab
     if (this.c.width !== W || this.c.height !== H) { this.c.width = W; this.c.height = H; this.dirty = true; }
     if (!this.dirty || !this.impl?.ready) return;
+    const now = performance.now();
+    if (now - (this.last ?? 0) < 30) return;   // 30 pictures per second are enough, saves the battery
+    this.last = now;
     this.dirty = false;
     this.impl.render(this.boots, W, H);
   }
@@ -93,7 +109,7 @@ async function loadGlb(url) {
     const start = bin.byteOffset + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
     if (!v.byteStride) return new T(bin.buffer.slice(start, start + n * T.BYTES_PER_ELEMENT));
     const out = new T(n), k = SIZES[a.type];                       // padded vertices
-    const from = new T(bin.buffer.slice(start, start + a.count * v.byteStride));
+    const from = new T(bin.buffer.slice(start, start + (a.count - 1) * v.byteStride + k * T.BYTES_PER_ELEMENT));
     for (let e = 0; e < a.count; e++) for (let c = 0; c < k; c++) out[e * k + c] = from[(e * v.byteStride) / T.BYTES_PER_ELEMENT + c];
     return out;
   };
@@ -106,17 +122,17 @@ async function loadGlb(url) {
       const pos = new Float32Array(g.length), nrm = new Float32Array(g.length);
       for (let i = 0; i < g.length; i += 3) {
         pos[i] = g[i + 2] * 100; pos[i + 1] = g[i] * 100; pos[i + 2] = g[i + 1] * 100;
-        nrm[i] = gn[i + 2]; nrm[i + 1] = gn[i]; nrm[i + 2] = gn[i + 1];
+        nrm[i] = gn[i + 2]; nrm[i + 1] = gn[i]; nrm[i + 2] = gn[i + 1];   // scale does not matter, the shader normalises
       }
       let idx = read(p.indices);
       if (idx instanceof Uint8Array) idx = Uint16Array.from(idx);
       out.push({
         name: mat.name ?? '',
-        // glTF colours are linear, the shader works in display (sRGB) values
-        color: (mat.pbrMetallicRoughness?.baseColorFactor ?? [0.8, 0.8, 0.8, 1]).slice(0, 3)
-          .map((c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)),
-        metal: mat.pbrMetallicRoughness?.metallicFactor ?? 0,
+        color: (mat.pbrMetallicRoughness?.baseColorFactor ?? [0.8, 0.8, 0.8, 1]).slice(0, 3),   // linear
+        metal: mat.pbrMetallicRoughness?.metallicFactor ?? 1,
+        rough: mat.pbrMetallicRoughness?.roughnessFactor ?? 1,
         pos, nrm, idx,
+        ao: p.attributes._AO === undefined ? new Float32Array(g.length / 3).fill(1) : Float32Array.from(read(p.attributes._AO), (x) => x / 127),
       });
     }
   }
@@ -154,121 +170,207 @@ const crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0
 const norm = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 // ------------------------------------------------------------------ WebGL renderer
+// World: x forward, y left, z up, cm. Colours in the shaders are linear.
+const SUN = norm([0.30, 0.62, 0.62]);
+const SHADOW = { x: -130, y: -130, size: 260, px: 512 };   // ground area covered by the shadow texture
+
+const COMMON = `
+precision highp float;
+const vec3 SKY_TOP = vec3(0.050, 0.200, 0.470);
+const vec3 SKY_LOW = vec3(0.520, 0.720, 0.900);
+const vec3 SNOW_LIT = vec3(0.600, 0.715, 0.840);
+const vec3 SNOW_DARK = vec3(0.150, 0.270, 0.460);
+vec3 display(vec3 c) { return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
+vec3 sky(float z) { return mix(SKY_LOW, SKY_TOP, pow(clamp(z * 3.4, 0.0, 1.0), 0.60)); }`;
+
 const VS = `
-attribute vec3 aPos; attribute vec3 aNrm;
-uniform mat4 uMVP; uniform mat4 uModel;
-varying vec3 vN; varying vec3 vW;
+attribute vec3 aPos; attribute vec3 aNrm; attribute float aAo;
+uniform mat4 uVP; uniform mat4 uModel;
+varying vec3 vN; varying vec3 vW; varying float vAo;
 void main() {
-  vN = mat3(uModel) * aNrm;
-  vW = (uModel * vec4(aPos, 1.0)).xyz;
-  gl_Position = uMVP * vec4(aPos, 1.0);
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vN = mat3(uModel) * aNrm; vW = w.xyz; vAo = aAo;
+  gl_Position = uVP * w;
 }`;
-const FS = `
-precision mediump float;
-uniform vec3 uColor; uniform float uMetal; uniform vec3 uEye; uniform float uFlat;
-varying vec3 vN; varying vec3 vW;
+const FS = `${COMMON}
+uniform vec3 uColor; uniform float uMetal; uniform float uRough; uniform vec3 uEye; uniform vec3 uSun; uniform float uFade;
+varying vec3 vN; varying vec3 vW; varying float vAo;
 void main() {
-  if (uFlat > 0.5) { gl_FragColor = vec4(uColor, 1.0); return; }
-  vec3 n = normalize(vN);
-  vec3 v = normalize(uEye - vW);
-  if (dot(n, v) < 0.0) n = -n;                       // two-sided
-  vec3 L = normalize(vec3(-0.35, 0.45, 0.85));         // key light (boot frame, z up)
-  float d = max(dot(n, L), 0.0);
-  float hemi = 0.5 + 0.5 * n.z;                        // sky / snow bounce
-  vec3 h = normalize(L + v);
-  float spec = pow(max(dot(n, h), 0.0), mix(24.0, 60.0, uMetal)) * mix(0.18, 0.6, uMetal);
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.18;
-  vec3 c = uColor * (0.24 + 0.52 * d + 0.18 * hemi + 0.26 * max(dot(n, v), 0.0)) + vec3(spec + rim);
-  gl_FragColor = vec4(c, 1.0);
+  vec3 n = normalize(vN), v = normalize(uEye - vW);
+  float ao = vAo;
+  if (dot(n, v) < 0.0) { n = -n; ao *= 0.6; }                  // sheets are seen from both sides
+  vec3 h = normalize(uSun + v), r = reflect(-v, n);
+  float nl = max(dot(n, uSun), 0.0) * smoothstep(0.05, 0.45, ao);
+  float nv = max(dot(n, v), 0.0);
+  vec3 f0 = mix(vec3(0.04), uColor, uMetal);
+  vec3 f = f0 + (max(vec3(1.0 - uRough), f0) - f0) * pow(1.0 - nv, 5.0);
+  vec3 ambient = mix(vec3(0.34, 0.42, 0.54), vec3(0.42, 0.56, 0.78), 0.5 + 0.5 * n.z) * ao;
+  float a = max(uRough * uRough, 0.03), nh = max(dot(n, h), 0.0), d = nh * nh * (a * a - 1.0) + 1.0;
+  float glint = min(a * a / (d * d) * 0.25, 5.0);
+  vec3 env = mix(SNOW_LIT * 0.55, sky(max(r.z, 0.0)), smoothstep(-0.25 - uRough * 0.5, 0.15 + uRough * 0.5, r.z)) * ao;
+  vec3 c = uColor * (1.0 - uMetal) * (vec3(0.92, 0.86, 0.76) * nl + ambient) + f * (env * (1.0 - 0.5 * uRough) + glint * nl);
+  float grey = dot(c, vec3(0.3, 0.6, 0.1));
+  c = mix(c, vec3(0.30, 0.40, 0.52) + 0.28 * grey, uFade);      // side without current data
+  gl_FragColor = vec4(display(c), 1.0);
+}`;
+
+// Shadow of the skis and boots on the snow, drawn from above into a small texture.
+const SHADOW_VS = `
+attribute vec3 aPos; uniform mat4 uModel; uniform vec3 uSun; uniform vec4 uArea;
+void main() {
+  vec3 w = (uModel * vec4(aPos, 1.0)).xyz;
+  vec2 p = w.xy - uSun.xy * (max(w.z - uArea.w, 0.0) / uSun.z);
+  gl_Position = vec4((p - uArea.xy) / uArea.z * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const SHADOW_FS = 'precision mediump float; void main() { gl_FragColor = vec4(1.0); }';
+
+// Sky, ridge line and the groomed piste, one full-screen triangle.
+const SCENE_VS = 'attribute vec3 aPos; varying vec2 vP; void main() { vP = aPos.xy; gl_Position = vec4(aPos.xy, 0.0, 1.0); }';
+const SCENE_FS = `${COMMON}
+varying vec2 vP;
+uniform vec3 uEye; uniform vec3 uRight; uniform vec3 uUp; uniform vec3 uFwd; uniform vec4 uArea; uniform float uPix;
+uniform sampler2D uShadow;
+float hash(float x) { return fract(sin(x * 91.345) * 4758.54); }
+float hash2(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 4375.85); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+float peaks(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f); }   // straight slopes
+float ridge(float a, float s) { return 0.52 * peaks(a * 9.0 + s) + 0.28 * peaks(a * 23.0 + s * 3.0) + 0.13 * peaks(a * 61.0 + s) + 0.07 * peaks(a * 140.0 + s); }
+float shade(vec2 p) { vec2 u = (p - uArea.xy) / uArea.z; return texture2D(uShadow, u).r; }
+void main() {
+  vec3 d = normalize(uFwd + vP.x * uRight + vP.y * uUp);
+  vec3 c = sky(max(d.z, 0.0));
+  if (d.z > -0.002) {
+    float a = atan(d.y, d.x), e = uPix * 0.8;
+    // snow-covered range: lit where the ridge falls towards the sun, haze at its foot
+    float far = 0.012 + 0.165 * ridge(a, 5.0), fall = ridge(a + 0.012, 5.0) - ridge(a - 0.012, 5.0) + 0.9 * (ridge(a * 1.7 + d.z * 2.2, 8.0) - 0.5);
+    vec3 rock = mix(vec3(0.150, 0.290, 0.500), vec3(0.700, 0.810, 0.920), smoothstep(-0.10, 0.10, fall));
+    rock = mix(vec3(0.440, 0.630, 0.830), rock, smoothstep(0.0, 0.11, d.z) * 0.75);
+    c = mix(rock, c, smoothstep(-e, e, d.z - far));
+    float near = 0.010 + 0.022 * ridge(a * 1.6, 11.0) + 0.005 * peaks(a * 260.0);
+    c = mix(mix(vec3(0.250, 0.420, 0.610), vec3(0.110, 0.225, 0.350), smoothstep(0.0, 0.03, d.z)), c, smoothstep(-e, e, d.z - near));
+  } else {
+    float t = (uArea.w - uEye.z) / d.z;
+    vec2 p = uEye.xy + d.xy * t;
+    float foot = t * uPix;                                       // size of a pixel across the piste, cm
+    float w = 6.2832 / 3.2, comb = sin(p.y * w) * clamp(1.25 - foot * 1.1, 0.0, 1.0);
+    float lit = 0.80 + 0.11 * comb + 0.10 * (noise(p * vec2(0.012, 0.05)) - 0.5) + 0.05 * (hash2(floor(p * 2.5)) - 0.5) * clamp(1.0 - foot, 0.0, 1.0);
+    float s = 0.0, rad = 0.9 + 0.7 * foot;
+    for (int i = 0; i < 12; i++) { float f = float(i), q = sqrt((f + 0.5) / 12.0) * rad * 1.6; s += shade(p + q * vec2(cos(f * 2.4), sin(f * 2.4))); }
+    lit *= 1.0 - 0.80 * s / 12.0;
+    c = mix(SNOW_DARK, SNOW_LIT, lit);
+    c = mix(c, SKY_LOW, 1.0 - exp(-t * 0.00022));
+  }
+  gl_FragColor = vec4(display(c), 1.0);
 }`;
 
 class GLView {
   constructor(gl) { this.gl = gl; this.ready = false; }
 
-  async load(url) {
-    const gl = this.gl;
-    const prog = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+  _program(vs, fs) {
+    const gl = this.gl, prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
       gl.attachShader(prog, s);
     }
+    gl.bindAttribLocation(prog, 0, 'aPos'); gl.bindAttribLocation(prog, 1, 'aNrm'); gl.bindAttribLocation(prog, 2, 'aAo');
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    this.prog = prog;
-    this.loc = {
-      aPos: gl.getAttribLocation(prog, 'aPos'), aNrm: gl.getAttribLocation(prog, 'aNrm'),
-      uMVP: gl.getUniformLocation(prog, 'uMVP'), uModel: gl.getUniformLocation(prog, 'uModel'),
-      uColor: gl.getUniformLocation(prog, 'uColor'), uMetal: gl.getUniformLocation(prog, 'uMetal'),
-      uEye: gl.getUniformLocation(prog, 'uEye'), uFlat: gl.getUniformLocation(prog, 'uFlat'),
-    };
-    const prims = await loadGlb(url);
-    this.prims = prims.map((p) => ({ ...p, ...this._upload(p.pos, p.nrm, p.idx) }));
-    // snow grid under the skis (lines), z = bottom of the ski
-    const lines = [];
-    for (let x = -100; x <= 140; x += 20) lines.push(x, -60, SNOW_Z, x, 60, SNOW_Z);
-    for (let y = -60; y <= 60; y += 20) lines.push(-100, y, SNOW_Z, 140, y, SNOW_Z);
-    const lp = new Float32Array(lines);
-    this.grid = { ...this._upload(lp, new Float32Array(lp.length).fill(0)), n: lp.length / 3 };
+    const u = {};
+    for (let i = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const { name } = gl.getActiveUniform(prog, i); u[name] = gl.getUniformLocation(prog, name); }
+    return { prog, u };
+  }
+
+  async load(url) {
+    const gl = this.gl;
+    this.main = this._program(VS, FS);
+    this.cast = this._program(SHADOW_VS, SHADOW_FS);
+    this.scene = this._program(SCENE_VS, SCENE_FS);
+    this.quad = this._buffer(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]));
+    this.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SHADOW.px, SHADOW.px, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    this.fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.prims = (await loadGlb(url)).map((p) => ({
+      ...p, count: p.idx.length,
+      vb: this._buffer(gl.ARRAY_BUFFER, p.pos), nb: this._buffer(gl.ARRAY_BUFFER, p.nrm), ab: this._buffer(gl.ARRAY_BUFFER, p.ao),
+      ib: this._buffer(gl.ELEMENT_ARRAY_BUFFER, p.idx),
+    }));
     this.ready = true;
   }
 
-  _upload(pos, nrm, idx) {
-    const gl = this.gl;
-    const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
-    const nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER, nrm, gl.STATIC_DRAW);
-    let ib = null, type = 0;
-    if (idx) {
-      ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-      type = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-      if (type === gl.UNSIGNED_INT && !gl.getExtension('OES_element_index_uint')) throw new Error('32-bit indices unsupported');
-    }
-    return { vb, nb, ib, type, count: idx ? idx.length : 0 };
+  _buffer(target, data) {
+    const gl = this.gl, b = gl.createBuffer();
+    gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW);
+    return b;
   }
 
-  _bind(o) {
-    const gl = this.gl, L = this.loc;
-    gl.bindBuffer(gl.ARRAY_BUFFER, o.vb); gl.enableVertexAttribArray(L.aPos); gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, o.nb); gl.enableVertexAttribArray(L.aNrm); gl.vertexAttribPointer(L.aNrm, 3, gl.FLOAT, false, 0, 0);
-    if (o.ib) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.ib);
+  _attr(loc, buf, size) {
+    const gl = this.gl;
+    if (!buf) { gl.disableVertexAttribArray(loc); return; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  }
+
+  _draw(p, shaded) {
+    const gl = this.gl;
+    this._attr(0, p.vb, 3); this._attr(1, shaded && p.nb, 3); this._attr(2, shaded && p.ab, 1);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.ib);
+    gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
   }
 
   render(boots, W, H) {
-    const gl = this.gl, L = this.loc;
+    const gl = this.gl, area = [SHADOW.x, SHADOW.y, SHADOW.size, SNOW_Z];
+    const models = Object.entries(boots).map(([side, b]) => {
+      const left = side === 'left', R = quat.toMatrix(b.q);
+      // a ski on edge stands on its edge: lift it by half its width
+      const lift = 5.5 * Math.abs(R[2][1]);
+      return { side, b, M: mat4.fromRotTrans(R, [0, left ? BOOT_OFFSET_Y : -BOOT_OFFSET_Y, lift], left ? 1 : -1) };
+    });
+
+    // 1. shadow texture
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.viewport(0, 0, SHADOW.px, SHADOW.px);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.cast.prog);
+    gl.uniform3fv(this.cast.u.uSun, SUN); gl.uniform4fv(this.cast.u.uArea, area);
+    for (const { M } of models) { gl.uniformMatrix4fv(this.cast.u.uModel, false, M); for (const p of this.prims) this._draw(p, false); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    // 2. sky and snow; camera low behind the skier, a little to the left
+    const { eye, target, fov } = CAMERA(W / H);
+    const fwd = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]), right = norm(crs(fwd, [0, 0, 1])), up = crs(right, fwd);
+    const ty = Math.tan(fov / 2), tx = (ty * W) / H;
     gl.viewport(0, 0, W, H);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(this.scene.prog);
+    const s = this.scene.u;
+    gl.uniform3fv(s.uEye, eye); gl.uniform3fv(s.uFwd, fwd);
+    gl.uniform3fv(s.uRight, right.map((x) => x * tx)); gl.uniform3fv(s.uUp, up.map((x) => x * ty));
+    gl.uniform4fv(s.uArea, area); gl.uniform1f(s.uPix, (2 * ty) / H); gl.uniform1i(s.uShadow, 0);
+    this._attr(0, this.quad, 3); this._attr(1, null); this._attr(2, null);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 3. skis and boots
     gl.enable(gl.DEPTH_TEST);
-    gl.useProgram(this.prog);
-    // camera behind the skier, a little to the left and above, looking down the skis
-    const eye = [-205, 77, 116], target = [6, 0, 7];
-    const P = mat4.perspective(W / H < 1.2 ? 0.62 : 0.5, W / H, 10, 900);
-    const VP = mat4.mul(P, mat4.lookAt(eye, target, [0, 0, 1]));
-    gl.uniform3fv(L.uEye, eye);
-
-    // grid
-    gl.uniform1f(L.uFlat, 1);
-    gl.uniform3fv(L.uColor, GRID);
-    gl.uniformMatrix4fv(L.uMVP, false, VP);
-    gl.uniformMatrix4fv(L.uModel, false, mat4.fromRotTrans(m3.identity(), [0, 0, 0]));
-    this._bind(this.grid);
-    gl.drawArrays(gl.LINES, 0, this.grid.n);
-
-    gl.uniform1f(L.uFlat, 0);
-    for (const [side, b] of Object.entries(boots)) {
-      const M = mat4.fromRotTrans(quat.toMatrix(b.q), [0, side === 'left' ? BOOT_OFFSET_Y : -BOOT_OFFSET_Y, 0], side === 'left' ? 1 : -1);
-      gl.uniformMatrix4fv(L.uModel, false, M);
-      gl.uniformMatrix4fv(L.uMVP, false, mat4.mul(VP, M));
-      const accent = b.active ? SIDE_COLORS[side] : INACTIVE;
+    gl.useProgram(this.main.prog);
+    const m = this.main.u;
+    gl.uniformMatrix4fv(m.uVP, false, mat4.mul(mat4.perspective(fov, W / H, 10, 900), mat4.lookAt(eye, target, [0, 0, 1])));
+    gl.uniform3fv(m.uEye, eye); gl.uniform3fv(m.uSun, SUN);
+    for (const { side, b, M } of models) {
+      gl.uniformMatrix4fv(m.uModel, false, M);
+      gl.uniform1f(m.uFade, b.active ? 0 : b.fade ?? 0.72);
       for (const p of this.prims) {
-        let col = p.color;
-        if (p.name === 'accent') col = accent;
-        else if (!b.active) col = col.map((v) => 0.55 + v * 0.25);   // pale until data arrives
-        gl.uniform3fv(L.uColor, col);
-        gl.uniform1f(L.uMetal, p.metal);
-        this._bind(p);
-        gl.drawElements(gl.TRIANGLES, p.count, p.type, 0);
+        gl.uniform3fv(m.uColor, p.name === 'accent' ? SIDE_COLORS[side] : p.color);
+        gl.uniform1f(m.uMetal, p.name === 'accent' ? 0 : p.metal);
+        gl.uniform1f(m.uRough, p.name === 'accent' ? 0.6 : p.rough);
+        this._draw(p, true);
       }
     }
   }

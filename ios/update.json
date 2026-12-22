@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22g-f864f2e",
- "note": "logo, wyraźniejszy wygląd, narty na kolorowym tle",
+ "id": "2026-12-22h-97ee33b",
+ "note": "nowe narty, stok zamiast siatki, nowy uklad ekranow",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -39,28 +39,28 @@
   },
   {
    "path": "css/app.css",
-   "size": 10903,
-   "sha256": "65931e01210fa28323458296c0e6a1a9c48631e71308badb69838857363bcf6a"
+   "size": 14007,
+   "sha256": "8482ea2092a84b3d2a0eb48bab54f276d5d8fa4310dfeffd3a4a3f2161be0f14"
   },
   {
    "path": "index.html",
-   "size": 6960,
-   "sha256": "7d601436768ed3da45f92e0ba83dcf0dbe3478a2a4f30a9ecb09f8a6a8fa1812"
+   "size": 7807,
+   "sha256": "55fcd01fbc6d4d4e14bd19ade5c029f7702318bdf04f2bf0def76cfa86b7a498"
   },
   {
    "path": "js/app.js",
-   "size": 37641,
-   "sha256": "f88c9ae98d92cdd9a27376555ce20da0364202fb9d9fbbed610a6d46f261650c"
+   "size": 41910,
+   "sha256": "fde6fa37efad57e74fecc0e200db8ade3a63add9407c38bd9d81261de95bf2fa"
   },
   {
    "path": "js/boot3d.js",
-   "size": 15931,
-   "sha256": "d5681aec9ad73a075e0df92cb6a278d499d35960e67bff947c6ace44712826a6"
+   "size": 22170,
+   "sha256": "c98c6e3beee3f8ac1dacbe3a32438adaaf5fed86bc30e98420786bedd465ddb8"
   },
   {
    "path": "js/charts.js",
    "size": 5113,
-   "sha256": "9c6fa015606a8a7eaaf393b21c27b099b89b7b6382e1ca223a221540865cb319"
+   "sha256": "4d45223820321b3e75382fa02f592d29a5ff76667562522a1950a49c7da12444"
   },
   {
    "path": "js/device.js",
@@ -84,8 +84,8 @@
   },
   {
    "path": "models/ski-set.glb",
-   "size": 217164,
-   "sha256": "747e9f8998675caf51fc174ef58db7a7fd0c442e3e05f25c0e4226d9e5a7064c"
+   "size": 390808,
+   "sha256": "298cc0e4714759839e36c69df034e20a4eb057e8e8b9a55720af079653321898"
   },
   {
    "path": "protocol/protocol.js",
@@ -95,7 +95,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "2b7f4d94d56515177e249210cb97e8afbbffeb26d5cd4718ceed40f102e53f87"
+   "sha256": "2c533b8d9ca62257f4ce6d4c99191a9a906d56632367bb6b5d4c689753441d92"
   }
  ]
 }
