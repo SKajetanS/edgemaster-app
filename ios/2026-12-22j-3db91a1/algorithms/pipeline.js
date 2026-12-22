@@ -56,6 +56,8 @@ export class BootProcessor {
       accB,
       gyrB,
       g: v3.norm(accB),
+      // rotation about the vertical, deg/s (+ = to the left): third row of the attitude matrix
+      yawRate: 2 * (q[1] * q[3] - q[0] * q[2]) * gyrB[0] + 2 * (q[2] * q[3] + q[0] * q[1]) * gyrB[1] + (1 - 2 * (q[1] * q[1] + q[2] * q[2])) * gyrB[2],
     };
   }
 }

@@ -2284,6 +2284,21 @@
     const b = v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     return new DataView(b.slice().buffer);
   };
+  var Geo = registerPlugin("BackgroundGeolocation");
+  var gps = {
+    async start(onFix, onError) {
+      const id = await Geo.addWatcher({ backgroundTitle: "EdgeMaster", backgroundMessage: "Zapis trasy przejazdu", requestPermissions: true, stale: false, distanceFilter: 0 }, (p, e) => {
+        if (e) {
+          onError(Object.assign(new Error(e.message ?? "lokalizacja"), { denied: e.code === "NOT_AUTHORIZED" }));
+          return;
+        }
+        if (p) onFix({ time: p.time, lat: p.latitude, lon: p.longitude, acc: p.accuracy, alt: p.altitudeAccuracy > 0 ? p.altitude : null, altAcc: p.altitudeAccuracy, speed: p.speed, course: p.bearing });
+      });
+      return () => Geo.removeWatcher({ id }).catch(() => {
+      });
+    },
+    openSettings: () => Geo.openSettings()
+  };
   var named = (name, message) => Object.assign(new Error(message), { name });
   var Characteristic = class extends EventTarget {
     constructor(deviceId, service, uuid) {
@@ -2431,6 +2446,8 @@
         fetch: (...a) => window.fetch(...a),
         storage: window.localStorage
       }),
+      gps: Capacitor.isPluginAvailable("BackgroundGeolocation") ? gps : null,
+      // null: older .ipa
       async shareText(name, text) {
         const { uri } = await Filesystem.writeFile({ path: name, data: text, directory: Directory.Cache, encoding: Encoding.UTF8 });
         await Share.share({ title: name, files: [uri] });

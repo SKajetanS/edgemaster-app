@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22i-624617d",
- "note": "poprawiony kadr, skala do 80 stopni, napis Symulacja",
+ "id": "2026-12-22j-3db91a1",
+ "note": "Trasa GPS, prędkość, mapa i zjazdy (GPS wymaga nowej instalacji kablem)",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -18,19 +18,24 @@
    "sha256": "cc40f62bce33c5f96d7308d326d1a57f4a44d9a9bf5a4489dfdc34ec7d91cb0f"
   },
   {
+   "path": "algorithms/gps.js",
+   "size": 7016,
+   "sha256": "c5f81606e99a575ba0831dbf6f9a36127be5533edc64be73c393a0f23feacb5d"
+  },
+  {
    "path": "algorithms/math3d.js",
    "size": 4460,
    "sha256": "93b5e9c8e82e8a5d24fcb50945d80ff56b609b10568344f58b97d6eca4730e6d"
   },
   {
    "path": "algorithms/pipeline.js",
-   "size": 1872,
-   "sha256": "d79dc05db261739513aa1cc33c3decc510872aec56c7b17dad938b584ddef733"
+   "size": 2120,
+   "sha256": "eb3b31950f6b1a64c8d0d5349d23a13d7656546234187990ca5cf34631dad413"
   },
   {
    "path": "algorithms/skimetrics.js",
-   "size": 9470,
-   "sha256": "e45f441ef9addf933595d1f69667f7e498152b8388456398becc4c493e4392fc"
+   "size": 9777,
+   "sha256": "6955d3d2c9e1b1952d0cc816fa6e0fd7442aa0b58c877ef9eec94b4edb84a695"
   },
   {
    "path": "algorithms/timesync.js",
@@ -39,18 +44,18 @@
   },
   {
    "path": "css/app.css",
-   "size": 14040,
-   "sha256": "06590e9e02cf470f77c86c3ce718d070923c4df95ba5c9a0b110774a3ad1570b"
+   "size": 15787,
+   "sha256": "006c649d54e59737dd420706fd091f66d426a546cb290ab1d7abd9ba2f4126c3"
   },
   {
    "path": "index.html",
-   "size": 7998,
-   "sha256": "fe156bca614ad75513da1c06facbaabfeb47056b02c922e95061d04cc0e11c1e"
+   "size": 8739,
+   "sha256": "87c4c479f20b2f69f93ad73f12d0ecfaeb8fa976687fa7f0a839389e8cc3ea30"
   },
   {
    "path": "js/app.js",
-   "size": 42103,
-   "sha256": "7ae7b5ba9c67a6dea46beadd0dc9c505efe3cd3e838edbcdfd80824ac6154b30"
+   "size": 49446,
+   "sha256": "cb2107aff10adcea980d6b5a0e7b033e8283f5e2e5e911f83f8ebd078a92db70"
   },
   {
    "path": "js/boot3d.js",
@@ -68,19 +73,29 @@
    "sha256": "8b2ad37b6221e808ac916a36c5468a40908fa1d2f8ea72a0236bf8b4472c6ddb"
   },
   {
+   "path": "js/gps.js",
+   "size": 2095,
+   "sha256": "aef64d4eadcd23adc41b00d15aa69f894c024f3401ed156c0fdfb8e2a48ab40b"
+  },
+  {
+   "path": "js/map.js",
+   "size": 3417,
+   "sha256": "60dbdaf70847a76c50a942b596b941b6fa030e8e87c2bf1bc12df903aa717196"
+  },
+  {
    "path": "js/native.js",
-   "size": 95637,
-   "sha256": "989b9e2e818e1e1314c9664f3b6a27ddba303efd96f703a393e486d9bf4c9a9c"
+   "size": 96527,
+   "sha256": "0b6ea3242d884099743a4ef7cd0159643cde35acfba080cfc820f46c639934dd"
   },
   {
    "path": "js/recorder.js",
-   "size": 21669,
-   "sha256": "8ae5b89d0ed9ec9f2efe7de6177d3018bb599d73a2aa510ba9dead26db9a9ac5"
+   "size": 22892,
+   "sha256": "f683170a5f17cf0ac04aef0b3b196c370de213b5004516d1b3094fd2e8482e51"
   },
   {
    "path": "js/sim.js",
-   "size": 6777,
-   "sha256": "e209fd1c85cf32cf7b7a07ba3d5c84d6f71c2281248217be219ae4116d4a4856"
+   "size": 7902,
+   "sha256": "27d381f820767af88842b923675aca98c0152273f3baf5157894cb30c172a9fd"
   },
   {
    "path": "models/ski-set.glb",
@@ -95,7 +110,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "c6ee56fcfcc68114b2585814bca163ac3db5959d1663463d582172e0ca1deaf7"
+   "sha256": "b1bea6de1011626e046fe9d7651925edea170009dc65e412c7d2e25427d1afe4"
   }
  ]
 }

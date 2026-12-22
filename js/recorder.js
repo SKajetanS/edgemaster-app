@@ -89,6 +89,7 @@ export class SampleStore {
 /** Back-fill is requested in pieces of this many samples so that other commands (STOP, clock
  *  sync) get their turn in between. */
 const BACKFILL_CHUNK = 4000;
+const GPS_CHUNK = 256;   // fixes per journal entry
 
 /** Per-device recording state. */
 export class DeviceRecording {
@@ -158,6 +159,8 @@ export class Recorder extends EventTarget {
     this.active = false;
     this.recs = new Map(); // device.id -> DeviceRecording
     this.startedAt = null;
+    this.gps = [];      // fixes of the phone {tHostMs, lat, lon, acc, alt, altAcc, speed, course}
+    this._gpsSaved = 0;
     this.events = [];   // {tHostMs, what}: background/lock and link events during the session
     this.pending = false; // an unfinished recording was restored and waits for its sensors
     this.journal = null;  // set by the app (recordingJournal); null = no crash protection
@@ -167,11 +170,15 @@ export class Recorder extends EventTarget {
   /** Marks an event (app hidden/visible, disconnect, reconnect, back-fill) in the session. */
   note(what) { if (this.active) this.events.push({ tHostMs: hostNow(), what }); }
 
+  addFix(fix) { if (this.active) this.gps.push(fix); }
+
   async start(devices, { odr = 0 } = {}) {
     if (this.pending) throw new Error('unfinished recording not saved yet');
     await this.clearJournal();
     this.recs.clear();
     this.events = [];
+    this.gps = [];
+    this._gpsSaved = 0;
     this.startedAt = new Date();
     for (const d of devices) {
       const rec = new DeviceRecording(d);
@@ -207,7 +214,10 @@ export class Recorder extends EventTarget {
         taken.push([rec, list]);
         for (const ci of list) chunks.push([`c|${id}|${ci}`, { id, ci, ...rec.store.chunks.get(ci) }]);
       }
+      const nGps = this.gps.length;
+      for (let c = Math.floor(this._gpsSaved / GPS_CHUNK); c * GPS_CHUNK < nGps; c++) chunks.push([`g|${String(c).padStart(6, '0')}`, this.gps.slice(c * GPS_CHUNK, (c + 1) * GPS_CHUNK)]);
       await this.journal.write(this.snapshot(), chunks);
+      this._gpsSaved = nGps;
     } catch (e) {
       for (const [rec, list] of taken) for (const ci of list) rec.store.dirty.add(ci);
       this.dispatchEvent(new CustomEvent('journalerror', { detail: { error: e } }));
@@ -225,6 +235,8 @@ export class Recorder extends EventTarget {
     for (const c of j.chunks) this.recs.get(c.id)?.store.loadChunk(c.ci, { raw: c.raw, t: c.t, has: c.has, src: c.src });
     this.startedAt = new Date(j.meta.startedAt);
     this.events = j.meta.events;
+    this.gps = (j.gps ?? []).flat();
+    this._gpsSaved = this.gps.length;
     this.pending = true;
     return j.meta;
   }
@@ -397,6 +409,7 @@ export class Recorder extends EventTarget {
       startedAt: this.startedAt.toISOString(),
       durationS: Math.max(0, ...devices.map((x) => (x.t.length ? x.t[x.t.length - 1] / 1000 : 0))),
       devices,
+      gps: Number.isFinite(tRef) ? this.gps.map(({ tHostMs, ...f }) => ({ t: tHostMs - tRef, ...f })) : [],
       // same timeline as t_ms in the CSV (ms after the first sample)
       events: this.events.map((e) => ({ tMs: Number.isFinite(tRef) ? e.tHostMs - tRef : null, what: e.what })),
     };
@@ -436,7 +449,8 @@ export const recordingJournal = {
     const meta = await tx('readonly', (st) => st.get('meta'), 'journal');
     if (!meta) return null;
     const all = await tx('readonly', (st) => st.getAll(IDBKeyRange.bound('c|', 'c}')), 'journal');
-    return { meta, chunks: all };
+    const gps = await tx('readonly', (st) => st.getAll(IDBKeyRange.bound('g|', 'g}')), 'journal');
+    return { meta, chunks: all, gps };
   },
   clear: () => tx('readwrite', (st) => st.clear(), 'journal'),
 };
@@ -463,6 +477,11 @@ export function sessionToCsv(session, processed = null) {
     rows.push(`# device ${d.uid} side ${sideName[d.side] ?? '?'} fw ${d.fw} odr ${d.odrHz} Hz${tf} samples ${d.seq.length} missing ${d.missing}${sc} clock drift ${d.clock.driftPpm.toFixed(1)} ppm`);
   }
   for (const e of session.events ?? []) rows.push(`# event t_ms ${e.tMs === null ? '?' : e.tMs.toFixed(0)} ${e.what}`);
+  if (session.gps?.length) {
+    const f = (v, d) => (Number.isFinite(v) ? v.toFixed(d) : '');
+    rows.push('# gps columns: t_ms,lat,lon,accuracy_m,altitude_m,altitude_accuracy_m,speed_mps,course_deg (position of the phone)');
+    for (const g of session.gps) rows.push(`# gps ${[f(g.t, 0), f(g.lat, 7), f(g.lon, 7), f(g.acc, 1), f(g.alt, 1), f(g.altAcc, 1), f(g.speed, 2), f(g.course, 1)].join(',')}`);
+  }
   rows.push('# units: t_ms host-synchronised session time; acc in g (sensor frame); gyro in deg/s (sensor frame); roll/pitch deg (boot frame, estimate)');
   rows.push('# src: L = live, D = live but delayed (sensor RAM backlog after a stall), B = back-filled later from sensor RAM/flash');
   rows.push('t_ms,side,seq,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,roll_deg,pitch_deg,src');

@@ -51,6 +51,7 @@
           <div><span class="v" id="stDur">0:00</span><span class="k">czas</span></div>
           <div><span class="v" id="stTurns">0</span><span class="k">skręty</span></div>
           <div><span class="v" id="stG">–</span><span class="k">maks. g</span></div>
+          <div id="spdBox" hidden><span class="v" id="stSpd">–</span><span class="k">km/h</span></div>
         </div>
 
         <details id="signals">
@@ -101,6 +102,13 @@
         <button id="btnSim" class="btn">Symulacja</button>
       </div>
       <p id="btSupport" class="fine"></p>
+
+      <h2>Trasa i narty</h2>
+      <div class="group metrics">
+        <label class="metric"><span class="k">Zapisuj trasę (GPS)<span class="exp" id="gpsNote">tylko w czasie nagrywania</span></span><input type="checkbox" class="switch" id="gpsOn"></label>
+        <label class="metric"><span class="k">Promień narty<span class="exp">nadruk na narcie, np. R 14 m</span></span><span class="v"><input type="text" inputmode="decimal" id="sidecut" class="num-in" placeholder="–" maxlength="4" autocomplete="off"> m</span></label>
+      </div>
+      <button id="btnLocSet" class="btn wide" hidden>Otwórz ustawienia lokalizacji</button>
 
       <div class="group">
         <button class="line-btn" data-go="cal"><span>Kalibracja</span><span class="side-note" id="calShort"></span></button>

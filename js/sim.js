@@ -8,6 +8,25 @@ import { ODR_HZ } from '../protocol/protocol.js';
 let simCount = 0;
 const EPOCH = hostNow(); // shared motion timeline: both boots ski the same turns
 
+const SIM_YAW = 60;       // deg/s, peak rotation in a simulated turn
+
+/** Synthetic position that fits the simulated turns: 60 s down, 60 s up on a lift, in a made-up place. */
+export const simGps = {
+  async start(onFix) {
+    const t0 = hostNow();
+    const timer = setInterval(() => {
+      const now = hostNow(), s = (now - t0) / 1000, c = s % 120, down = c < 60;
+      const along = down ? 12 * c : 720 - 12 * (c - 60);                     // m down the slope
+      const ph = (2 * Math.PI * (now - EPOCH)) / 2400, side = down ? 3 * Math.cos(ph) + 40 * Math.sin(c / 14) : -90 * Math.sin((Math.PI * (c - 60)) / 60);
+      onFix({
+        time: Date.now(), lat: 45.0 - along / 111195, lon: 5.0 + side / 78626, acc: 4 + Math.random(), altAcc: 3,
+        alt: 2100 - along * 0.32 + (Math.random() - 0.5), speed: (down ? 14 : 12) + (Math.random() - 0.5) * 0.6, course: down ? 180 : 0,
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  },
+};
+
 export class SimDevice extends EventTarget {
   constructor(side = 0) {
     super();
@@ -75,7 +94,7 @@ export class SimDevice extends EventTarget {
   simulateMotion(m) { this.motion = m; }
 
   _sample(tS) {
-    let roll = 0, pitch = 0, rollRate = 0, pitchRate = 0, load = 0, wobble = [0, 0, 0];
+    let roll = 0, pitch = 0, rollRate = 0, pitchRate = 0, load = 0, yaw = 0, wobble = [0, 0, 0];
     const T = 2.4;
     switch (this.motion) {
       case 'ski': {
@@ -84,6 +103,7 @@ export class SimDevice extends EventTarget {
         roll = amp * Math.sin(ph);
         rollRate = amp * Math.cos(ph) * (2 * Math.PI / T);
         load = 0.9 * Math.abs(Math.sin(ph));
+        yaw = -SIM_YAW * Math.sin(ph);      // leaning right = turning right
         break;
       }
       case 'rock': {
@@ -111,7 +131,8 @@ export class SimDevice extends EventTarget {
     const Rb = quat.toMatrix(qb);
     const gB = m3.mulVec(m3.transpose(Rb), [0, 0, 1]);           // gravity (specific force) in boot frame
     const accB = [gB[0], gB[1], gB[2] + load];
-    const gyrB = [rollRate + wobble[0], pitchRate + wobble[1], wobble[2]];
+    const yB = m3.mulVec(m3.transpose(Rb), [0, 0, yaw]);
+    const gyrB = [rollRate + wobble[0] + yB[0], pitchRate + wobble[1] + yB[1], wobble[2] + yB[2]];
     const n = () => (Math.random() - 0.5) * 0.01;
     const accS = m3.mulVec(this.Rsb, accB).map((v) => v + n());
     const gyrS = m3.mulVec(this.Rsb, gyrB).map((v, i) => v + [0.9, -2.1, 0.4][i] + n() * 30);

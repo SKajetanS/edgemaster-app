@@ -25,6 +25,7 @@ export const METRIC_INFO = {
   peakG: { unit: 'g', experimental: false },
   rhythm: { unit: '%CV', experimental: true },
   smoothness: { unit: '', experimental: true },
+  turnRadius: { unit: 'm', experimental: true, note: 'phone speed / boot rotation, estimate' },
 };
 
 /** Linear interpolation of y(t) onto grid tg (t ascending). */
@@ -117,9 +118,9 @@ export const symmetryIndex = (a, b) => (a + b === 0 ? 0 : (200 * (a - b)) / (a +
 
 /**
  * @param {{left:object, right:object}} boots
- * @param {object} o
+ * @param {object} o   exclude: [{t0, t1}] parts that are not skiing (lifts)
  */
-export function analyzeSession(boots, { fs = 50, fcEdge = 1.5, edgeThr = 6, minTurnS = 0.4, maxTurnS = 6 } = {}) {
+export function analyzeSession(boots, { fs = 50, fcEdge = 1.5, edgeThr = 6, minTurnS = 0.4, maxTurnS = 6, exclude = [] } = {}) {
   const L = boots.left, R = boots.right;
   const hasL = L && L.t.length > 10, hasR = R && R.t.length > 10;
   if (!hasL && !hasR) return { ok: false, reason: 'no data' };
@@ -144,7 +145,8 @@ export function analyzeSession(boots, { fs = 50, fcEdge = 1.5, edgeThr = 6, minT
     const a = pl ? pl.roll[i] : null, b = pr ? pr.roll[i] : null;
     comb[i] = a !== null && b !== null ? (a + b) / 2 : (a ?? b);
   }
-  const xs = hysteresisCrossings(comb, edgeThr);
+  const skiing = (i) => { const t = t0 + (i * 1000) / fs; return !exclude.some((x) => t >= x.t0 && t <= x.t1); };
+  const xs = hysteresisCrossings(comb, edgeThr).filter((c) => skiing(c.i));
 
   const turns = [];
   const transitions = [];

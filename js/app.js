@@ -1,6 +1,9 @@
 // EdgeMaster web app - UI glue. All signal processing lives in ../algorithms (UI-free).
 import { EdgeMasterDevice, errText } from './device.js';
-import { SimDevice } from './sim.js';
+import { SimDevice, simGps } from './sim.js';
+import { GpsLogger, gpsSource } from './gps.js';
+import { drawTrack, EDGE_STEPS, LIFT } from './map.js';
+import { analyzeTrack, turnRadii } from '../algorithms/gps.js';
 import { Recorder, sessionsDb, sessionToCsv, recordingJournal } from './recorder.js';
 import { StripChart, drawSessionChart } from './charts.js';
 import { BootView } from './boot3d.js';
@@ -389,6 +392,50 @@ setInterval(() => {
   for (const d of state.devices) if (d.state === 'connected') d.refreshStatus?.().catch(() => {});
 }, 15000);
 
+// ---------------------------------------------------------------- position (only while recording)
+const phoneGps = gpsSource(native);
+const gps = new GpsLogger((f) => {
+  if (state.recorder.active && !state.recorder.gps.length) log(`GPS: pierwsza pozycja, dokładność ${f.acc.toFixed(0)} m`);
+  state.recorder.addFix(f);
+}, (e) => {
+  log(`GPS: ${errText(e)}`);
+  state.recorder.note(`gps error: ${errText(e)}`);
+  if (!e.denied) return;                 // no reception yet: the receiver keeps trying
+  gps.stop();
+  $('#gpsNote').textContent = 'brak zgody na lokalizację w ustawieniach telefonu';
+  $('#btnLocSet').hidden = !native?.gps?.openSettings;
+  banner('Nagrywam bez trasy: aplikacja nie ma zgody na lokalizację.', 8);
+});
+function startGps() {
+  const sim = state.devices.length > 0 && state.devices.every((d) => d.simulated);
+  const source = sim ? simGps : phoneGps;
+  if (!source || !$('#gpsOn').checked) return;
+  $('#gpsNote').textContent = 'tylko w czasie nagrywania';
+  $('#btnLocSet').hidden = true;
+  gps.start(source);
+}
+const readSidecut = () => { const v = parseFloat(($('#sidecut').value || '').replace(',', '.')); return v >= 5 && v <= 60 ? v : null; };
+$('#gpsOn').checked = !!phoneGps && localStorage.getItem('gps') !== 'off';
+$('#gpsOn').disabled = !phoneGps;
+if (!phoneGps) $('#gpsNote').textContent = native ? 'wymaga nowej instalacji aplikacji (kablem)' : 'ta przeglądarka nie podaje położenia';
+$('#gpsOn').addEventListener('change', () => {
+  localStorage.setItem('gps', $('#gpsOn').checked ? 'on' : 'off');
+  if (!$('#gpsOn').checked) gps.stop(); else if (state.recorder.active) startGps();
+});
+$('#sidecut').value = localStorage.getItem('sidecut') ?? '';
+$('#sidecut').addEventListener('change', () => {
+  const v = readSidecut();
+  $('#sidecut').value = v === null ? '' : String(v).replace('.', ',');
+  if (v === null) localStorage.removeItem('sidecut'); else localStorage.setItem('sidecut', $('#sidecut').value);
+});
+$('#btnLocSet').addEventListener('click', () => native.gps.openSettings().catch((e) => log(errText(e))));
+/** The speed column exists only while the position is being recorded. */
+function renderSpeed() {
+  $('#spdBox').hidden = !gps.on;
+  const f = gps.last, fresh = f && hostNow() - f.tHostMs < 5000 && f.acc > 0 && f.acc <= 35 && Number.isFinite(f.speed) && f.speed >= 0;
+  $('#stSpd').textContent = fresh ? (f.speed * 3.6).toFixed(0) : '–';
+}
+
 // ---------------------------------------------------------------- recording
 const recText = (t) => { $('.txt', $('#btnRecord')).textContent = t; };
 const canRecord = () => state.recorder.active || state.devices.some((d) => d.state === 'connected' || d.state === 'reconnecting');
@@ -401,6 +448,8 @@ let recTimer = null;
 function showRecording(on) {
   const b = $('#btnRecord');
   clearInterval(recTimer);
+  if (on) startGps(); else gps.stop();
+  renderSpeed();
   b.classList.toggle('recording', on);
   document.body.classList.toggle('is-recording', on);   // red dot on the tab bar
   recText(on ? 'Zakończ przejazd' : 'Nagraj przejazd');
@@ -408,11 +457,13 @@ function showRecording(on) {
   const tick = () => {
     const s = Math.floor((hostNow() - state.recStart) / 1000);
     $('#stDur').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    renderSpeed();
   };
   tick();
   recTimer = setInterval(tick, 500);
 }
 async function storeSession(session) {
+  session.sidecut = readSidecut();
   try { processAndSummarise(session); } catch (e) { log(`Analiza sesji: ${errText(e)}`); }  // never lose raw data
   try { await sessionsDb.save(session); } catch (e) { state.recorder.pending = true; throw e; }  // journal kept, retried
   await state.recorder.clearJournal();
@@ -488,24 +539,28 @@ function processSession(session) {
   const processed = session.devices.map((d) => {
     const bp = new BootProcessor(d.cal ?? null);
     const n = d.seq.length;
-    const roll = new Float32Array(n), pitch = new Float32Array(n), g = new Float32Array(n);
+    const roll = new Float32Array(n), pitch = new Float32Array(n), g = new Float32Array(n), yaw = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const s = rawToUnits(d.raw.subarray(i * 6, i * 6 + 6));
       const o = bp.push(d.t[i], s.acc, s.gyr);
-      roll[i] = o.roll; pitch[i] = o.pitch; g[i] = o.g;
+      roll[i] = o.roll; pitch[i] = o.pitch; g[i] = o.g; yaw[i] = o.yawRate;
     }
-    return { roll, pitch, g };
+    return { roll, pitch, g, yaw };
   });
   const boots = {};
   session.devices.forEach((d, i) => {
     const sk = sideKey(d.side) ?? (i === 0 ? 'left' : 'right');
     boots[sk] = { t: Array.from(d.t), roll: Array.from(processed[i].roll), g: Array.from(processed[i].g) };
   });
-  return { processed, analysis: analyzeSession(boots) };
+  const track = analyzeTrack(session.gps);
+  const analysis = analyzeSession(boots, { exclude: track?.segs.filter((x) => x.kind === 'lift') ?? [] });
+  const sidecut = session.sidecut ?? readSidecut();
+  const radii = turnRadii(analysis.turns ?? [], session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), track, sidecut);
+  return { processed, analysis, track, radii, sidecut };
 }
 function processAndSummarise(session) {
-  const { analysis } = processSession(session);
-  session.summary = analysis.ok ? analysis.summary : null;
+  const { analysis, track } = processSession(session);
+  session.summary = analysis.ok ? { ...analysis.summary, maxSpeed: track?.maxSpeed ?? null } : null;
 }
 
 // ---------------------------------------------------------------- sessions UI
@@ -527,7 +582,7 @@ async function renderSessions() {
     }
     const n = s.summary?.turnCount, el = document.createElement('button');
     el.className = 'session-item';
-    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
+    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}${s.summary?.maxSpeed > 1 ? `, ${kmh(s.summary.maxSpeed)} km/h` : ''}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
     el.addEventListener('click', () => openSession(s.id));
     group.appendChild(el);
   }
@@ -540,10 +595,13 @@ function when(iso) {
   return { day: days === 0 ? 'Dzisiaj' : days === 1 ? 'Wczoraj' : date, date, time: d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) };
 }
 
+const kmh = (v) => (v * 3.6).toFixed(0);
+const metres = (v) => (!Number.isFinite(v) ? '–' : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}<small> km</small>` : `${v.toFixed(0)}<small> m</small>`);
+const plain = (html) => html.replace(/<\/?small>/g, '');
 const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d).replace(/^-(0(\.0+)?)$/, '$1') : '–');   // no "-0"
 async function openSession(id) {
   const s = await sessionsDb.get(id);
-  const { processed, analysis } = processSession(s);
+  const { processed, analysis, track, radii, sidecut } = processSession(s);
   const det = $('#sessionDetail');
   $('#sessionList').hidden = true;
   det.hidden = false;
@@ -558,6 +616,10 @@ async function openSession(id) {
     ['Opóźnienie prawej nogi', `${fmt(m.meanEdgeLagMs)} ms`, 'edgeLag'],
     ['Zmienność rytmu', `${fmt(m.rhythmCV, 0)}%`, 'rhythm'],
     ['Płynność', `${fmt(m.smoothness * 100, 0)} / 100`, 'smoothness'],
+    ...(radii.n ? [
+      ['Promień skrętu, mediana', `${fmt(radii.radius)} m`, 'turnRadius'],
+      [sidecut ? `Promień cięcia narty R ${fmt(sidecut, sidecut % 1 ? 1 : 0)}` : 'Promień cięcia', sidecut ? `${fmt(radii.carveRadius)} m` : 'wpisz promień narty', 'turnRadius'],
+    ] : []),
   ] : [];
   const table = (experimental) => rows.filter(([, , k]) => !!METRIC_INFO[k]?.experimental === experimental)
     .map(([label, val]) => `<div class="metric"><span class="k">${label}</span><span class="v">${val}</span></div>`).join('');
@@ -571,11 +633,12 @@ async function openSession(id) {
       <div><span class="v">${Number.isFinite(maxEdge) ? `${fmt(maxEdge)}°` : '–'}</span><span class="k">maks. kąt</span></div>
       <div><span class="v">${m.turnCount ? fmt(m.peakG, 1) : '–'}</span><span class="k">maks. g</span></div>
     </div>` : `<p>Za mało danych do analizy (${analysis.reason}).</p>`}
+    ${track ? trackHtml(track, s) : ''}
     <div class="group pad"><div class="chart-label">Kąt wychylenia <i class="sl">lewa</i><i class="sr">prawa</i></div>
     <canvas id="sessChart" class="chart tall"></canvas></div>
     ${m?.turnCount ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
     <h2>Technika, wskaźniki próbne</h2><div class="group metrics">${table(true)}</div>
-    <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone.</p>` : ''}
+    <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. Kąty są szacowane względem pionu. Nacisk na narty i balans ciała nie są mierzone.${radii.n ? ' Promień skrętu wynika z prędkości telefonu i obrotu butów. Promień cięcia to taki, jaki narta zatoczyłaby przy tym kącie bez ześlizgu, więc duża różnica może oznaczać ześlizg.' : ''}</p>` : ''}
     <h2>Nagranie</h2><div class="group metrics">
       <div class="metric"><span class="k">Czas</span><span class="v">${duration(s.durationS)}</span></div>
       ${s.devices.map((d) => `<div class="metric"><span class="k">${['Czujnik', 'Czujnik lewy', 'Czujnik prawy'][d.side] ?? 'Czujnik'}<span class="exp">dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</span></span><span class="v">${d.seq.length.toLocaleString('pl-PL')} próbek<span class="exp ${d.missing ? 'bad' : ''}">${d.missing ? `braki: ${d.missing}` : 'bez braków'}</span></span></div>`).join('')}
@@ -592,7 +655,56 @@ async function openSession(id) {
   const series = s.devices.map((d, i) => ({ t: d.t, values: processed[i].roll, color: css(d.side === 2 ? '--right' : '--left') }));
   const t = s.devices.reduce((a, d) => (d.t.length > a.length ? d.t : a), []);
   window.scrollTo(0, 0);
+  if (track) setupMap(track, analysis);
   drawSessionChart($('#sessChart'), { t, series, unit: '°', markers: (analysis.turns ?? []).map((x) => ({ t0: x.tStart, t1: x.tEnd })) });
+}
+
+function trackHtml(track, s) {
+  const sim = s.devices.every((d) => d.name?.startsWith('SIM-')), r = track.runs;
+  return `<div class="stats second">
+      <div><span class="v">${kmh(track.maxSpeed)}<small> km/h</small></span><span class="k">maks. prędkość</span></div>
+      ${r.length ? `<div><span class="v">${metres(track.dist)}</span><span class="k">długość</span></div>
+      <div><span class="v">${metres(track.drop)}</span><span class="k">w pionie</span></div>` : ''}
+    </div>
+    <h2>Trasa${sim ? ' (symulacja)' : ''}</h2>
+    <div class="group pad">
+      <div class="map-key">${EDGE_STEPS.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join('')}${r.length && track.segs.length > r.length ? `<span><i style="background:${LIFT}"></i>wyciąg, postój</span>` : ''}</div>
+      <canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas>
+      <div class="map-read" id="mapRead"></div>
+    </div>
+    ${r.length ? `<div class="group" id="runList">${r.map((x, i) => `<button class="run-item" aria-pressed="false" data-run="${i}"><span>Zjazd ${i + 1}<span class="exp">${duration((x.t1 - x.t0) / 1000)}, średnie nachylenie ${fmt(x.slopeDeg)}°</span></span><span class="v">${kmh(x.maxSpeed)} km/h<span class="exp">${plain(metres(x.dist))}, ${plain(metres(x.drop))} w pionie</span></span></button>`).join('')}</div>`
+    : '<p class="fine">Nie rozpoznano zjazdu: do tego potrzeba co najmniej 15 s jazdy i 12 m różnicy wysokości.</p>'}`;
+}
+/** Map with a readout at the touched point; a tap on a run shows only that run. */
+function setupMap(track, analysis) {
+  const c = $('#trackMap'), read = $('#mapRead'), { pts, segs, runs } = track, turns = analysis.turns ?? [];
+  const kinds = pts.map(() => 'rest');
+  for (const x of segs) kinds.fill(x.kind, x.a, x.b + 1);
+  if (!runs.length) kinds.fill('run');      // short recordings: still show the angles
+  let k = 0;
+  const edges = pts.map((p) => {
+    while (k < turns.length && turns[k].tEnd < p.t) k++;
+    const x = turns[k];
+    return x && x.tStart <= p.t ? Math.max(x.maxEdgeL ?? 0, x.maxEdgeR ?? 0) : null;
+  });
+  let sel = null, mark = null, near;
+  const draw = () => {
+    near = drawTrack(c, pts, { kind: (i) => kinds[i], edge: (i) => edges[i], from: sel?.a ?? 0, to: sel?.b ?? pts.length - 1, mark });
+    const p = mark === null ? null : pts[mark];
+    read.textContent = p ? `${duration(p.t / 1000)}: ${kmh(p.v)} km/h${edges[mark] === null ? '' : `, kąt w skręcie ${fmt(edges[mark])}°`}` : 'Dotknij trasy, żeby zobaczyć prędkość i kąt.';
+  };
+  const touch = (e) => { const r = c.getBoundingClientRect(), i = near(e.clientX - r.left, e.clientY - r.top); if (i !== null) { mark = i; draw(); } };
+  c.addEventListener('pointerdown', touch);
+  c.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || e.buttons) touch(e); });
+  const items = $$('#runList .run-item');
+  items.forEach((b, i) => b.addEventListener('click', () => {
+    sel = sel === runs[i] ? null : runs[i];
+    mark = null;
+    items.forEach((x, j) => x.setAttribute('aria-pressed', String(sel === runs[j])));
+    draw();
+    if (sel) c.scrollIntoView({ block: 'nearest' });
+  }));
+  draw();
 }
 
 async function exportCsv(session, processed) {
@@ -819,7 +931,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22i';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-22j';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {
