@@ -295,7 +295,7 @@ export class EdgeMasterDevice extends EventTarget {
    * the END command (0x03) is written and rejects with an ATT error if invalid; on
    * success it reboots into the bootloader, which installs the image.
    */
-  async otaUpload(gbl, { chunk = 128, onProgress = () => {}, withResponseEvery = 8 } = {}) {
+  async otaUpload(gbl, { chunk = 128, onProgress = () => {}, withResponseEvery = 1 } = {}) {
     if (!this.chars.otaControl) throw new Error('OTA service not available');
     const ctl = this.chars.otaControl, data = this.chars.otaData;
     const bytes = new Uint8Array(gbl);
@@ -304,7 +304,9 @@ export class EdgeMasterDevice extends EventTarget {
     for (let off = 0; off < bytes.length; off += chunk) {
       const part = bytes.subarray(off, Math.min(bytes.length, off + chunk));
       const last = off + chunk >= bytes.length;
-      // every Nth chunk and the last one with response: flow control + ordering barrier
+      // Every chunk is acknowledged by default: unacknowledged writes can be dropped by the
+      // sensor when it is busy erasing flash (3 of 1139 chunks lost, 2026-12-22). A damaged
+      // image is always rejected, but the whole upload would have to be repeated.
       const useRsp = last || !data.properties.writeWithoutResponse || (++n % withResponseEvery === 0);
       await this._gatt(() => (useRsp ? writeRsp(data, part) : writeNoRsp(data, part)));
       onProgress(Math.min(1, (off + part.length) / bytes.length));
