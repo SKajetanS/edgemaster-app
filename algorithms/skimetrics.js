@@ -25,6 +25,8 @@ export const METRIC_INFO = {
   peakG: { unit: 'g', experimental: false },
   rhythm: { unit: '%CV', experimental: true },
   smoothness: { unit: '', experimental: true },
+  slope: { unit: 'deg', experimental: true, note: 'height of the phone / way down the fall line' },
+  flex: { unit: 'deg', experimental: true, note: 'boot shaft against the calibration posture; an angle, not a pressure' },
   turnRadius: { unit: 'm', experimental: true, note: 'phone speed / boot rotation, estimate' },
 };
 

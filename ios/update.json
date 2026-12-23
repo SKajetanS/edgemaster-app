@@ -1,6 +1,6 @@
 {
- "id": "2026-12-23a-748b8c0",
- "note": "Poprawka kalibracji: narta nie obraca się już przodem do tyłu. Zrób kalibrację jeszcze raz.",
+ "id": "2026-12-23b-0fe4438",
+ "note": "Przykładowy przejazd (symulacja) w Przejazdach, kąty względem śniegu i ugięcie buta po jeździe z GPS, przycisk Sprawdź GPS.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -38,9 +38,19 @@
    "sha256": "eb3b31950f6b1a64c8d0d5349d23a13d7656546234187990ca5cf34631dad413"
   },
   {
+   "path": "algorithms/simrun.js",
+   "size": 7328,
+   "sha256": "6694caac51cc5ee067cf909b0ab28628cb6ec5bec4af4a81e5b2882eda194227"
+  },
+  {
    "path": "algorithms/skimetrics.js",
-   "size": 9777,
-   "sha256": "6955d3d2c9e1b1952d0cc816fa6e0fd7442aa0b58c877ef9eec94b4edb84a695"
+   "size": 10000,
+   "sha256": "b6f9c09737da54c698e007dcacafa2bc00c8ce529ce20fe61ed39075e5dd468e"
+  },
+  {
+   "path": "algorithms/slope.js",
+   "size": 10858,
+   "sha256": "75e59f20f488fb5b6ba6226471aea8505b7fe7ab19e31c5b866bd4d7ab56922e"
   },
   {
    "path": "algorithms/timesync.js",
@@ -49,18 +59,18 @@
   },
   {
    "path": "css/app.css",
-   "size": 18171,
-   "sha256": "748bf4a1d6edff7cc552639066422527bf2674749bfb3bc405e0801981fbd6e5"
+   "size": 18606,
+   "sha256": "a08f42d94134b8c4846023da74a17dbae6bc8273b9c92a5d6bdfffca80cd276f"
   },
   {
    "path": "index.html",
-   "size": 8739,
-   "sha256": "87c4c479f20b2f69f93ad73f12d0ecfaeb8fa976687fa7f0a839389e8cc3ea30"
+   "size": 8815,
+   "sha256": "9c7ff266b9783e83df1dbcc6fd3c29753b33dc9687d2d59a6e42d343353fec2d"
   },
   {
    "path": "js/app.js",
-   "size": 54308,
-   "sha256": "76c1ce4c0780481f48d2b3b5e443aa0b58c1700b0d95e8ef057357740fae8244"
+   "size": 57681,
+   "sha256": "0491c9b92f504a6031c6014392dd24eb50e60db7ebeb25f9999a6a04c20e192c"
   },
   {
    "path": "js/boot3d.js",
@@ -120,7 +130,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "00f1c961759a8f1a6f4d32da15a4032cc81ea06f2eee107ad121340e1c1a3492"
+   "sha256": "6f386ed0b90ad9d45c7c67f30de3cd1c4e0b50c72f4f568ff36a0db2fb60098e"
   }
  ]
 }
