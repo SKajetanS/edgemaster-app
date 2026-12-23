@@ -1,6 +1,6 @@
 {
- "id": "2026-12-22k-66cedca",
- "note": "powtórka zapisanych jazd: narty 3D na trasie z GPS",
+ "id": "2026-12-23a-748b8c0",
+ "note": "Poprawka kalibracji: narta nie obraca się już przodem do tyłu. Zrób kalibrację jeszcze raz.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -14,8 +14,8 @@
   },
   {
    "path": "algorithms/calibration.js",
-   "size": 8387,
-   "sha256": "cc40f62bce33c5f96d7308d326d1a57f4a44d9a9bf5a4489dfdc34ec7d91cb0f"
+   "size": 8829,
+   "sha256": "e1d7df0371599a4fb18e70b4416c16c500a3329ec11bc6edcd7620bfbebe1568"
   },
   {
    "path": "algorithms/gps.js",
@@ -59,8 +59,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 53826,
-   "sha256": "b31fcd49b559f1d4adecb3e57e7cf585118df017c9847959458d81a0ed7a8e33"
+   "size": 54308,
+   "sha256": "76c1ce4c0780481f48d2b3b5e443aa0b58c1700b0d95e8ef057357740fae8244"
   },
   {
    "path": "js/boot3d.js",
@@ -69,13 +69,13 @@
   },
   {
    "path": "js/charts.js",
-   "size": 5113,
-   "sha256": "4d45223820321b3e75382fa02f592d29a5ff76667562522a1950a49c7da12444"
+   "size": 5296,
+   "sha256": "09e2b48695f700aa8d86a08096fe24a6f0ef59cd54fb77085fbde56674149a48"
   },
   {
    "path": "js/device.js",
-   "size": 15819,
-   "sha256": "8b2ad37b6221e808ac916a36c5468a40908fa1d2f8ea72a0236bf8b4472c6ddb"
+   "size": 17267,
+   "sha256": "1960c95dbd02a8843c614d25af541d1cd17b007557557a5052890d7742a27a8c"
   },
   {
    "path": "js/gps.js",
@@ -94,8 +94,8 @@
   },
   {
    "path": "js/recorder.js",
-   "size": 23399,
-   "sha256": "cb90064946d526f687b2c0c2c322de0f40bfc874ccc2551eeaee7f01ac2231f2"
+   "size": 24096,
+   "sha256": "5bb1f03da9baeb775565b6939459f9ce96bac7a91cc41b1f0a9df3eb5e8da8ab"
   },
   {
    "path": "js/replay.js",
@@ -120,7 +120,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "711726b6ec6e57386b03eb2e582cd47f72658040080d2f4cc2e4a176a0906547"
+   "sha256": "00f1c961759a8f1a6f4d32da15a4032cc81ea06f2eee107ad121340e1c1a3492"
   }
  ]
 }

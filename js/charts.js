@@ -21,6 +21,8 @@ export class StripChart {
   }
   clear() { this.head = 0; this.len = 0; this.dirty = true; }
   push(tMs, values) {
+    // time went back by more than a clock correction: the older points no longer fit in
+    if (this.len && tMs < this.t[(this.head - 1 + this.cap) % this.cap] - 1000) this.clear();
     this.t[this.head] = tMs;
     for (let i = 0; i < values.length; i++) this.v[i][this.head] = values[i];
     this.head = (this.head + 1) % this.cap;

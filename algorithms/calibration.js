@@ -11,8 +11,8 @@
 //  2. ROLL     - rock the boot left/right onto its edges several times (rotation about
 //                the ski's long axis). PCA of the gyro vectors -> dominant rotation axis
 //                -> projected onto the plane orthogonal to z_B -> +/- x_B.
-//  3. PITCH    - lift the ski tip (heel stays down) and lower it again. The sign of the
-//                integrated rotation about y_B tells whether x_B points to the tip.
+//  3. PITCH    - lift the ski tip (heel stays down) and lower it again. The end of the ski
+//                axis that rises against gravity is the tip.
 //     (Gravity alone fixes only z_B: it cannot tell where the ski points and gives no
 //      yaw reference - steps 2 and 3 are required.)
 //  4. SIDE     - lift/shake ONE named foot; the sensor with more motion energy is that foot.
@@ -24,7 +24,7 @@ import { v3, m3, eigSym3, DEG } from './math3d.js';
 /** @typedef {{acc:number[], gyr:number[]}} Sample  acc in g, gyr in deg/s (sensor frame) */
 
 export function staticStep(samples) {
-  if (samples.length < 50) return { ok: false, reason: 'too few samples' };
+  if (samples.length < 50) return { ok: false, reason: 'za mało danych z czujnika' };
   const acc = samples.map((s) => s.acc);
   const gyr = samples.map((s) => s.gyr);
   const bias = v3.mean(gyr);
@@ -36,7 +36,7 @@ export function staticStep(samples) {
   const ok = gyrStd < 2.0 && accStd < 0.03 && Math.abs(g - 1) < 0.08;
   return {
     ok,
-    reason: ok ? '' : `not still enough (gyro std ${gyrStd.toFixed(2)} dps, acc std ${accStd.toFixed(3)} g, |a| ${g.toFixed(3)} g)`,
+    reason: ok ? '' : `za dużo ruchu (${gyrStd.toFixed(1)} °/s, ${accStd.toFixed(3)} g, |a| ${g.toFixed(2)} g)`,
     gyroBias: bias,
     up: v3.normalize(a),
     accNorm: g,
@@ -55,10 +55,10 @@ export function rotationAxisPCA(gyrSamples, bias = [0, 0, 0], minRate = 15) {
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) c[i][j] += w[i] * w[j];
     n++;
   }
-  if (n < 20) return { ok: false, reason: 'not enough rotation', n };
+  if (n < 20) return { ok: false, reason: 'za mało ruchu', n };
   const e = eigSym3(c);
   const ratio = e.values[0] / Math.max(e.values[1], 1e-9); // how "single-axis" the motion was
-  return { ok: ratio > 4, axis: e.vectors[0], ratio, n, reason: ratio > 4 ? '' : 'rotation not about one axis' };
+  return { ok: ratio > 4, axis: e.vectors[0], ratio, n, reason: ratio > 4 ? '' : 'ruch nie był wokół jednej osi' };
 }
 
 /** Builds R from up (z_B) and a candidate forward axis (any sign), all in sensor frame. */
@@ -76,30 +76,33 @@ export function rollStep(samples, staticRes) {
   // angle between the roll axis and the horizontal plane: should be small
   const tiltDeg = Math.asin(Math.min(1, Math.abs(v3.dot(pca.axis, staticRes.up)))) * DEG;
   const R = frameFromUpForward(staticRes.up, pca.axis);
-  return { ok: tiltDeg < 30, reason: tiltDeg < 30 ? '' : `roll axis ${tiltDeg.toFixed(0)} deg off horizontal`, R, ratio: pca.ratio, tiltDeg };
+  return { ok: tiltDeg < 30, reason: tiltDeg < 30 ? '' : `oś kołysania odchylona o ${tiltDeg.toFixed(0)}° od poziomu`, R, ratio: pca.ratio, tiltDeg };
 }
 
-/** Integrated rotation (deg) about boot y during the tip-lift. Tip up => negative about +y. */
-export function pitchSign(samples, R, bias, dt) {
-  let angle = 0, maxAbs = 0;
-  for (const s of samples) {
-    const w = m3.mulVec(R, v3.sub(s.gyr, bias));
-    // use only the "up" half of the motion: track the peak excursion
-    angle += w[1] * dt;
-    if (Math.abs(angle) > Math.abs(maxAbs)) maxAbs = angle;
+/** Largest tilt (deg) of the boot x axis out of the horizontal, both ways, from gravity averaged
+ *  over 1/4 s. Compared with integrating the gyroscope it needs no sample times and does not
+ *  depend on whether the movement began before the capture (both gave a reversed ski). */
+export function axisTilt(samples, R, win = 26) {
+  let up = 0, down = 0;
+  for (let i = 0; i + win <= samples.length; i += win / 2) {
+    const a = m3.mulVec(R, v3.mean(samples.slice(i, i + win).map((s) => s.acc)));
+    const n = v3.norm(a);
+    if (Math.abs(n - 1) > 0.15) continue;      // knocked or swung: not gravity alone
+    const deg = Math.asin(Math.max(-1, Math.min(1, a[0] / n))) * DEG;
+    up = Math.max(up, deg); down = Math.max(down, -deg);
   }
-  return maxAbs; // deg
+  return { up, down };
 }
 
-export function pitchStep(samples, rollRes, staticRes, dt) {
-  const peak = pitchSign(samples, rollRes.R, staticRes.gyroBias, dt);
-  if (Math.abs(peak) < 8) return { ok: false, reason: `tip lift too small (${peak.toFixed(1)} deg)` };
-  let R = rollRes.R;
-  // Tip up must be a negative rotation about +y (x fwd, y left, z up). If positive, the
-  // candidate x points to the tail: rotate the frame 180 deg about z.
-  const flipped = peak > 0;
-  if (flipped) R = [v3.scale(R[0], -1), v3.scale(R[1], -1), R[2]];
-  return { ok: true, R, peakDeg: flipped ? -peak : peak, flipped };
+export function pitchStep(samples, rollRes) {
+  const { up, down } = axisTilt(samples, rollRes.R);
+  const peak = Math.max(up, down), other = Math.min(up, down);
+  if (peak < 8) return { ok: false, reason: `dziób uniesiony za mało (${peak.toFixed(0)}°, potrzeba co najmniej 8°)` };
+  if (other > peak / 1.5) return { ok: false, reason: `ruch w obie strony (${up.toFixed(0)}° i ${down.toFixed(0)}°), unieś tylko dziób` };
+  // The raised end is the tip. If that is the end -x points to, rotate the frame 180 deg about z.
+  const flipped = down > up;
+  const [x, y, z] = rollRes.R;
+  return { ok: true, R: flipped ? [v3.scale(x, -1), v3.scale(y, -1), z] : rollRes.R, peakDeg: peak, flipped };
 }
 
 /** Motion energy for left/right assignment (gyro magnitude above bias). */
@@ -113,7 +116,7 @@ export function motionEnergy(samples, bias = [0, 0, 0]) {
 export function sideStep(samplesA, samplesB, biasA, biasB) {
   const ea = motionEnergy(samplesA, biasA), eb = motionEnergy(samplesB, biasB);
   const ratio = Math.max(ea, eb) / Math.max(Math.min(ea, eb), 1e-6);
-  return { ok: ratio > 3, moved: ea > eb ? 0 : 1, ratio, reason: ratio > 3 ? '' : 'both sensors moved similarly' };
+  return { ok: ratio > 3, moved: ea > eb ? 0 : 1, ratio, reason: ratio > 3 ? '' : 'oba czujniki ruszały się podobnie' };
 }
 
 export function isRotation(R, tol = 1e-3) {

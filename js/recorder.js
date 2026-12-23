@@ -103,6 +103,7 @@ export class DeviceRecording {
     this.ref = null;           // {seq, t} of the newest packet
     this.bfCount = 0;          // back-filled samples received, highest seq of the current request
     this.bfHigh = -1;
+    this.lost = false;         // the sensor was switched off: its data ends there
     this._meta = null;
     this._clock = null;
   }
@@ -252,7 +253,7 @@ export class Recorder extends EventTarget {
     if (!(this.pending || this.active) || !rec || rec.device === device) return 'none';
     const st = await device.refreshStatus();
     const ageS = (Date.now() - this.startedAt.getTime()) / 1000;
-    if (!(st.state & STATE.LOGGING) || st.uptimeS < ageS - 5 || st.nextSeq <= rec.store.maxSeq) return 'lost';
+    if (!(st.state & STATE.LOGGING) || st.uptimeS < ageS - 5 || st.nextSeq <= rec.store.maxSeq) { rec.lost = true; return 'lost'; }
     const clock = rec.clock;
     clock.absorb(device.clock);
     device.clock = clock;
@@ -263,6 +264,18 @@ export class Recorder extends EventTarget {
       await this._startJournal();
     }
     return 'resumed';
+  }
+  /** The sensor was switched off and on: its log has stopped and sequence numbers and clock start
+   *  again. The recording keeps what it has, on the clock of that time. */
+  sensorRestarted(device, clock) {
+    const rec = this.recs.get(device.id);
+    if (!this.active || rec?.device !== device) return false;
+    rec.toJSON();                 // keeps name, side and calibration
+    rec._clock = clock;
+    rec.device = null;
+    rec.lost = true;
+    this.note(`${device.name} was switched off, its data ends here`);
+    return true;
   }
   /** Ends a restored recording with the data that is already in the phone. */
   finishPending() {
@@ -278,13 +291,13 @@ export class Recorder extends EventTarget {
   onPacket(device, pkt) {
     if (!this.active && !this.backfilling) return;
     const rec = this.recs.get(device.id);
-    if (rec) rec.addPacket(pkt);
+    if (rec?.device === device) rec.addPacket(pkt);
   }
 
   /** Back-fills all gaps of one device (after a reconnect or at the end). */
   backfillDevice(device, opt = {}) {
     const rec = this.recs.get(device.id);
-    if (!rec || rec.firstSeq === null) return Promise.resolve(0);
+    if (rec?.device !== device || rec.firstSeq === null) return Promise.resolve(0);
     // one at a time per sensor: unlocking the phone and a reconnect may both ask for it
     const p = (rec.backfill ?? Promise.resolve()).then(() => this._backfill(device, rec, opt));
     rec.backfill = p.catch(() => {});

@@ -1,6 +1,6 @@
 // Web Bluetooth driver for one EdgeMaster sensor.
 // Events (EventTarget): 'state' {state}, 'packet' {pkt}, 'status' {status}, 'event' {ev, payload},
-//                       'log' {msg}
+//                       'log' {msg}, 'restarted' {clock: model of the time before the sensor was off}
 import * as P from '../protocol/protocol.js';
 import { ClockModel, hostNow } from '../algorithms/timesync.js';
 
@@ -20,7 +20,20 @@ export function errText(e) {
 const writeRsp = (ch, v) => (ch.writeValueWithResponse ? ch.writeValueWithResponse(v) : ch.writeValue(v));
 const writeNoRsp = (ch, v) => (ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(v) : ch.writeValue(v));
 
+// The platform returns the same object every time a sensor is chosen. Two drivers on one sensor
+// would both handle its data, the older one with an outdated clock (2026-12-23).
+const drivers = new WeakMap();
+
 export class EdgeMasterDevice extends EventTarget {
+  /** The driver in use (connected or reconnecting), else a new one that replaces the old one. */
+  static of(bt) {
+    const old = drivers.get(bt);
+    if (old?.wantConnected) return old;
+    old?._dispose();
+    const dev = new EdgeMasterDevice(bt);
+    drivers.set(bt, dev);
+    return dev;
+  }
   static supported() {
     return !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
   }
@@ -39,7 +52,7 @@ export class EdgeMasterDevice extends EventTarget {
     for (const [label, opts] of variants) {
       try {
         const bt = await navigator.bluetooth.requestDevice(opts);
-        return new EdgeMasterDevice(bt);
+        return EdgeMasterDevice.of(bt);
       } catch (e) {
         last = e;
         if (e?.name === 'NotFoundError' && /cancel/i.test(e?.message ?? '')) throw e;
@@ -75,8 +88,29 @@ export class EdgeMasterDevice extends EventTarget {
     this.lastPacketAt = 0;
     this._bound = new WeakSet();   // characteristic objects that already have our listeners
     this._reconnecting = false;
+    this._disposed = false;
+    this._bootAt = null;           // hostNow() when the sensor was switched on
     this._onDisc = () => this._handleDisconnect();
     bt.addEventListener('gattserverdisconnected', this._onDisc);
+  }
+
+  _dispose() {
+    this._disposed = true;
+    this.wantConnected = false;
+    clearInterval(this.syncTimer);
+    this.bt.removeEventListener('gattserverdisconnected', this._onDisc);
+  }
+
+  /** The clock of the sensor starts at 0 when it is switched on: older sync rounds do not apply. */
+  _checkRestart() {
+    const bootAt = hostNow() - this.status.uptimeS * 1000;
+    const restarted = this._bootAt !== null && bootAt - this._bootAt > 5000;
+    this._bootAt = bootAt;
+    if (!restarted) return;
+    const clock = this.clock;
+    this.clock = new ClockModel();
+    this._log('czujnik był wyłączony, zegar liczony od nowa');
+    this.dispatchEvent(new CustomEvent('restarted', { detail: { clock } }));
   }
 
   get id() { return this.info?.uid ?? this.bt.id; }
@@ -134,11 +168,12 @@ export class EdgeMasterDevice extends EventTarget {
       this.side = this.info.side;
       step = 'read status';
       this.status = P.parseStatus(await this.chars.status.readValue());
+      this._checkRestart();
       // A browser may hand out new characteristic objects after a reconnect: bind per object.
       const bind = (ch, fn) => {
         if (this._bound.has(ch)) return;
         this._bound.add(ch);
-        ch.addEventListener('characteristicvaluechanged', (e) => fn(e.target.value));
+        ch.addEventListener('characteristicvaluechanged', (e) => { if (!this._disposed) fn(e.target.value); });
       };
       bind(this.chars.response, (v) => this._onResponse(v));
       bind(this.chars.data, (v) => this._onData(v));

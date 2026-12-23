@@ -100,12 +100,17 @@ function saveCal(uid, c) { localStorage.setItem(`cal:${uid}`, JSON.stringify(c))
 function deviceSideName(d) { return d.side === 1 ? 'Lewy' : d.side === 2 ? 'Prawy' : 'Nieprzypisany'; }
 
 async function addDevice(dev) {
-  if (state.devices.find((d) => d.id === dev.id && d.state !== 'disconnected')) return;
+  if (state.devices.includes(dev)) { log(`${dev.name}: ten czujnik jest już dodany`); return; }
   dev.addEventListener('log', (e) => log(e.detail.msg));
   dev.addEventListener('state', () => { renderDevices(); updateRecordButton(); });
   dev.addEventListener('status', () => renderDevices());
   dev.addEventListener('packet', (e) => onPacket(dev, e.detail.pkt));
   dev.addEventListener('reconnected', () => onReconnected(dev));
+  dev.addEventListener('restarted', (e) => {
+    state.proc.get(dev.id)?.reset();
+    if (state.live.has(dev.id)) state.live.set(dev.id, { t: [], roll: [], g: [] });
+    if (state.recorder.sensorRestarted(dev, e.detail.clock)) banner(`${dev.name} był wyłączony. Przejazd ma jego dane tylko do tej chwili.`, 10);
+  });
   dev.addEventListener('state', (e) => { if (e.detail.state === 'reconnecting') state.recorder.note(`${dev.name} disconnected`); });
   dev.addEventListener('event', (e) => { if (e.detail.ev === 3) log(`${dev.name}: bufor flash zawinięty (najstarsze dane nadpisane)`); });
   await dev.connect();
@@ -292,6 +297,7 @@ function setupOta(el, d) {
 
 // ---------------------------------------------------------------- data path
 function onPacket(dev, pkt) {
+  if (!state.devices.includes(dev)) return;
   state.recorder.onPacket(dev, pkt);
   if (state.bg && pkt.type === 1) {
     const now = hostNow(), b = state.bg;
@@ -517,7 +523,7 @@ $('#btnRecord').addEventListener('click', async () => {
       showRecording(true);
       log(`Nagrywanie: ${devs.length} czujnik(i), logowanie do flash włączone`);
     } else {
-      const off = [...state.recorder.recs.values()].filter((r) => r.device?.state !== 'connected').map((r) => r.meta.name);
+      const off = [...state.recorder.recs.values()].filter((r) => !r.lost && r.device?.state !== 'connected').map((r) => r.meta.name);
       if (off.length && !confirm(`${off.join(', ')}: brak połączenia. Dane z ostatniej przerwy są jeszcze w czujniku i przepadną, jeśli zakończysz teraz. Zakończyć mimo to?`)) return;
       clearInterval(recTimer);
       recText('Zapisuję…');
@@ -907,12 +913,11 @@ function evaluateStep(step, devs, data, panel) {
     let r;
     if (step.id === 'static') r = res.static = cal.staticStep(samples);
     if (step.id === 'roll') r = res.roll = cal.rollStep(samples, res.static);
-    if (step.id === 'tip') {
-      const dt = samples.length > 1 ? (samples[samples.length - 1].t - samples[0].t) / 1000 / (samples.length - 1) : 0.0096;
-      r = res.pitch = cal.pitchStep(samples, res.roll, res.static, dt);
-    }
+    if (step.id === 'tip') r = res.pitch = cal.pitchStep(samples, res.roll);
     if (!r.ok) allOk = false;
-    lines.push(`${d.name}: ${r.ok ? '<span class="ok">OK</span>' : `<span class="bad">${r.reason}</span>`} <span class="fine">(${samples.length} próbek)</span>`);
+    const info = r.peakDeg ? `, dziób uniesiony o ${r.peakDeg.toFixed(0)}°` : '';
+    log(`kalibracja, ${step.title.toLowerCase()}, ${d.name} (${deviceSideName(d).toLowerCase()}): ${r.ok ? `OK${info}` : r.reason}, ${samples.length} próbek`);
+    lines.push(`${d.name}: ${r.ok ? `<span class="ok">OK</span>${info}` : `<span class="bad">${r.reason}</span>`} <span class="fine">(${samples.length} próbek)</span>`);
   }
   panel.innerHTML = `<div class="big">${step.title}</div>` + lines.map((l) => `<div>${l}</div>`).join('');
   return allOk;
@@ -992,7 +997,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-22k';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-23a';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {
