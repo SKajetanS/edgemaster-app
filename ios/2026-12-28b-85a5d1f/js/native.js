@@ -2299,6 +2299,8 @@
     },
     openSettings: () => Geo.openSettings()
   };
+  var Tts = registerPlugin("TextToSpeech");
+  var speech = { speak: (text) => Tts.speak({ text, lang: "pl-PL", rate: 1, queueStrategy: 1 }) };
   var named = (name, message) => Object.assign(new Error(message), { name });
   var Characteristic = class extends EventTarget {
     constructor(deviceId, service, uuid) {
@@ -2448,6 +2450,8 @@
       }),
       gps: Capacitor.isPluginAvailable("BackgroundGeolocation") ? gps : null,
       // null: older .ipa
+      speech: Capacitor.isPluginAvailable("TextToSpeech") ? speech : null,
+      // null: .ipa before 0.4.0
       async shareText(name, text) {
         const { uri } = await Filesystem.writeFile({ path: name, data: text, directory: Directory.Cache, encoding: Encoding.UTF8 });
         await Share.share({ title: name, files: [uri] });

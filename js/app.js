@@ -4,6 +4,9 @@ import { SimDevice, simGps } from './sim.js';
 import { GpsLogger, gpsSource } from './gps.js';
 import { drawTrack, EDGE_STEPS, LIFT } from './map.js';
 import { openMap3d } from './map3d.js';
+import { EXERCISES, LiveCoach, Voice, results, sections, settings } from './coach.js';
+import { COACH, makeSection } from '../algorithms/coach.js';
+import { fromLocal } from '../algorithms/maptiles.js';
 import { analyzeTrack, notSkiing, turnRadii } from '../algorithms/gps.js';
 import { estimatePath } from '../algorithms/path.js';
 import { snowAngles, flexInTurns } from '../algorithms/slope.js';
@@ -60,12 +63,13 @@ function banner(text, seconds = 0) {
 
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
-  const main = name === 'cal' ? 'dev' : name;   // calibration belongs to the sensors tab
+  const main = { cal: 'dev', coach: 'live' }[name] ?? name;   // pages opened from a tab
   $$('.tabbar button').forEach((x) => x.classList.toggle('on', x.dataset.tab === main));
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
   replay?.toggle(false);
   if (name === 'sessions') renderSessions();
   if (name === 'cal') renderCalStatus();
+  if (name === 'coach') renderCoach();
   window.scrollTo(0, 0);
 }
 $$('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
@@ -358,6 +362,7 @@ function onPacket(dev, pkt) {
       if (arr) arr.push({ t, acc: s.acc, gyr: s.gyr });
     }
   }
+  live?.tick(hostNow());
   while (lv.t.length && lv.t[0] < lv.t[lv.t.length - 1] - 60000) { lv.t.shift(); lv.roll.shift(); lv.acc.forEach((a) => a.shift()); }
   if (out) {
     view.set(sk, out.q);
@@ -441,6 +446,7 @@ const phoneGps = gpsSource(native);
 const gps = new GpsLogger((f) => {
   if (state.recorder.active && !state.recorder.gps.length) log(`GPS: pierwsza pozycja, dokładność ${f.acc.toFixed(0)} m`);
   state.recorder.addFix(f);
+  live?.fix(f);
 }, (e) => {
   log(`GPS: ${errText(e)}`);
   state.recorder.note(`gps error: ${errText(e)}`);
@@ -491,6 +497,61 @@ $('#btnGpsTest').addEventListener('click', async () => {
   test.start(phoneGps);
 });
 $('#btnLocSet').addEventListener('click', () => native.gps.openSettings().catch((e) => log(errText(e))));
+// ---------------------------------------------------------------- voice coach
+const voice = new Voice(native, log);
+let live = null;                 // LiveCoach of the present recording
+function say(text, kind = 'info') {
+  const said = voice.say(text, kind);
+  state.recorder.note(`coach ${kind}${said ? '' : ' (not said)'}: ${text}`);
+  if (said) $('#coachNote').textContent = text;
+}
+function liveBoots() {
+  const o = {};
+  for (const d of state.devices) if (sideKey(d.side) && state.live.has(d.id)) o[sideKey(d.side)] = state.live.get(d.id);
+  return o;
+}
+/** Called from the tap on "record", which also allows the page to speak. */
+function startCoach() {
+  live = null;
+  if (!settings.get().on) return;
+  const why = !sections.all().length ? 'Trener nie ma jeszcze odcinka do nauki.'
+    : !gps.on ? 'Trener nie działa bez lokalizacji.'
+      : state.devices.some((d) => !d.calibration) ? 'Trener nie działa bez kalibracji czujników.' : null;
+  if (why) { say(why); return; }
+  live = new LiveCoach({ say, boots: liveBoots });
+  say('Trener włączony.');
+}
+function renderCoachNote() {
+  const n = sections.all().length;
+  $('#coachNote').textContent = !settings.get().on ? 'wyłączony' : n ? `włączony, odcinki: ${n}` : 'włączony, dodaj odcinek do nauki';
+}
+function renderCoach() {
+  const o = settings.get();
+  $('#coachOn').checked = o.on;
+  $('#voiceNote').textContent = !voice.engine ? 'Ta przeglądarka nie ma głosu.'
+    : voice.locked ? 'Głos ma działać także przy zablokowanym telefonie.'
+      : native ? 'Teraz trener mówi tylko przy włączonym ekranie. Przy zablokowanym telefonie będzie mówił po instalacji aplikacji 0.4.0 z komputera.' : 'Przeglądarka mówi tylko wtedy, gdy strona jest na ekranie.';
+  $('#exList').innerHTML = [['auto', { title: 'Dobierz do mojej jazdy' }], ...Object.entries(EXERCISES)]
+    .map(([k, e]) => `<button class="radio" role="radio" aria-checked="${k === o.exercise}" data-ex="${k}">${e.title}</button>`).join('');
+  $$('#exList .radio').forEach((b) => b.addEventListener('click', () => { settings.set({ exercise: b.dataset.ex }); renderCoach(); }));
+  const all = sections.all(), log = results.all(), box = $('#secList');
+  if (!all.length) { box.innerHTML = '<p>Nie ma jeszcze żadnego. Otwórz przejazd na karcie „Przejazdy” i pod mapą trasy wybierz „Dodaj odcinek do nauki”. Najlepszy jest szeroki, łagodny i pusty.</p>'; return; }
+  box.innerHTML = '<div class="group"></div>';
+  for (const s of all) {
+    const r = log.filter((x) => x.section === s.id), last = r[r.length - 1], el = document.createElement('div');
+    el.className = 'section';
+    el.innerHTML = '<span><b></b><span class="exp"></span><span class="exp"></span></span><button class="link danger">Usuń</button>';
+    $('b', el).textContent = s.name;
+    const [a, b] = $$('.exp', el);
+    a.textContent = `${fmt(s.len)} m${s.slope === null ? '' : `, średnio ${fmt(s.slope)}°`}`;
+    b.textContent = last ? `Ostatnio: ${last.turns} ${turnsWord(last.turns)}. ${EXERCISES[last.exercise].result(last.all)}` : 'Jeszcze bez ćwiczeń';
+    $('button', el).addEventListener('click', () => { if (!confirm(`Usunąć odcinek „${s.name}” razem z jego wynikami?`)) return; sections.remove(s.id); renderCoach(); renderCoachNote(); });
+    box.firstElementChild.append(el);
+  }
+}
+$('#coachOn').addEventListener('change', () => { settings.set({ on: $('#coachOn').checked }); if ($('#coachOn').checked) voice.say('Trener włączony.'); else live = null; renderCoachNote(); });
+$('#btnVoice').addEventListener('click', () => { voice.say('Za chwilę odcinek do nauki. Ćwiczenie: równy rytm. Każdy skręt tak samo długi.'); });
+
 /** The speed column exists only while the position is being recorded. */
 function renderSpeed() {
   $('#spdBox').hidden = !gps.on;
@@ -547,6 +608,7 @@ async function continueRecording(dev) {
   state.recStart = hostNow() - (Date.now() - state.recorder.startedAt.getTime());
   state.count.from = state.recStart;
   showRecording(true);
+  startCoach();
   state.recorder.note(`recording continued with ${dev.name} (app restarted or sensor re-added)`);
   log(`${dev.name}: kontynuuję przerwane nagranie`);
   await fillFromSensor(dev, 'after app restart or re-adding');
@@ -572,6 +634,7 @@ $('#btnRecord').addEventListener('click', async () => {
       state.recStart = hostNow();
       state.count = { from: state.recStart, until: 0, left: 0, right: 0, g: 0 };
       showRecording(true);
+      startCoach();
       log(`Nagrywanie: ${devs.length} czujnik(i), logowanie do flash włączone`);
     } else {
       const off = [...state.recorder.recs.values()].filter((r) => !r.lost && r.device?.state !== 'connected').map((r) => r.meta.name);
@@ -582,6 +645,8 @@ $('#btnRecord').addEventListener('click', async () => {
         onProgress: (p) => recText(`Zapisuję… ${Math.floor((100 * p.got) / p.total)}%`),
       });
       showRecording(false);
+      live = null;
+      renderCoachNote();
       state.count.from = Infinity;   // the numbers stay next to the time of the finished run
       await storeSession(session);
       // keep live stream running for the view
@@ -775,7 +840,7 @@ function trackHtml(track, s) {
       <div class="plot"><canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas><i class="spot" id="mapSpot" hidden></i></div>
       <div class="map-read" id="mapRead"></div>
     </div>
-    ${sim ? '' : '<div class="group"><button class="line-btn" id="btnMap3d"><span>Mapa topograficzna 3D<span class="exp">wymaga internetu, serwery map widzą, jaki obszar oglądasz</span></span></button></div>'}
+    ${sim ? '' : `<div class="group"><button class="line-btn" id="btnMap3d"><span>Mapa topograficzna 3D<span class="exp">wymaga internetu, serwery map widzą, jaki obszar oglądasz</span></span></button>${r.length ? '<button class="line-btn" id="btnPick"><span>Dodaj odcinek do nauki<span class="exp">tam odezwie się trener głosowy</span></span></button>' : ''}</div><div class="group pad" id="picker" hidden></div>`}
     ${r.length ? `<div class="group" id="runList">${r.map((x, i) => `<button class="run-item" aria-pressed="false" data-run="${i}"><span>Zjazd ${i + 1}<span class="exp">${duration((x.t1 - x.t0) / 1000)}, średnie nachylenie ${fmt(x.slopeDeg)}°</span></span><span class="v">${kmh(x.maxSpeed)} km/h<span class="exp">${plain(metres(x.dist))}, ${plain(metres(x.drop))} w pionie</span></span></button>`).join('')}</div>`
     : '<p class="fine">Nie rozpoznano zjazdu: do tego potrzeba co najmniej 15 s jazdy i 12 m różnicy wysokości.</p>'}`;
 }
@@ -841,7 +906,7 @@ function setupMap(track, pts, analysis, seek) {
     const x = turns[k];
     return x && x.tStart <= p.t ? Math.max(x.maxEdgeL ?? 0, x.maxEdgeR ?? 0) : null;
   });
-  let sel = null, plan = null, m3 = null;
+  let sel = null, plan = null, m3 = null, pick = null;
   const words = (i) => `${kmh(pts[i].v)} km/h${edges[i] === null ? '' : `, kąt w skręcie ${fmt(edges[i])}°`}`;
   const show = (i) => {
     const p = i === null ? null : pts[i], xy = p && plan?.at(i);
@@ -850,13 +915,14 @@ function setupMap(track, pts, analysis, seek) {
     if (xy) spot.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
     read.textContent = p ? words(i) : 'Dotknij trasy, żeby przejść do tego miejsca.';
   };
-  const draw = () => { plan = drawTrack(c, pts, { kind: (i) => kinds[i], edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }); };
+  const draw = () => { plan = drawTrack(c, pts, { kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }); };
   const touch = (e) => { const r = c.getBoundingClientRect(), i = plan.near(e.clientX - r.left, e.clientY - r.top); if (i !== null) { seek(pts[i].t); show(i); } };
   c.addEventListener('pointerdown', touch);
   c.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || e.buttons) touch(e); });
   const items = $$('#runList .run-item');
   items.forEach((b, i) => b.addEventListener('click', () => {
     sel = sel === runs[i] ? null : runs[i];
+    closePicker();
     items.forEach((x, j) => x.setAttribute('aria-pressed', String(sel === runs[j])));
     draw();
     if (sel) { seek(sel.t0); c.scrollIntoView({ block: 'nearest' }); }
@@ -882,6 +948,42 @@ function setupMap(track, pts, analysis, seek) {
     m3.playing(!!replay?.playing);
   };
   $('#btnMap3d')?.addEventListener('click', open3d);
+  // ---- part of a run as a section for the coach
+  const picker = $('#picker');
+  const closePicker = () => { if (!pick) return; pick = null; picker.hidden = true; picker.innerHTML = ''; };
+  const points = (a, b) => { const o = []; for (let i = a; i <= b; i += 5) { const [lat, lon] = fromLocal(track.origin, pts[i].x, pts[i].y), k = track.pts.findIndex((q) => q.t >= pts[i].t); o.push({ lat, lon, alt: track.pts[k]?.h ?? null }); } return o; };
+  $('#btnPick')?.addEventListener('click', () => {
+    if (!sel) items[runs.indexOf(runs.reduce((m, x) => (x.dist > m.dist ? x : m)))].click();
+    const a = idx(sel.t0), b = idx(sel.t1);
+    pick = { a, b };
+    picker.hidden = false;
+    picker.innerHTML = `<b>Odcinek z tego zjazdu</b><label>Początek<input type="range" id="pkA" min="${a}" max="${b}" value="${a}"></label><label>Koniec<input type="range" id="pkB" min="${a}" max="${b}" value="${b}"></label>
+      <p id="pkText"></p><label>Nazwa, tak ją przeczyta trener<input type="text" id="pkName" maxlength="30" autocomplete="off"></label>
+      <div class="row gap"><button class="btn primary grow" id="pkSave">Zapisz odcinek</button><button class="btn" id="pkNo">Anuluj</button></div>`;
+    $('#pkName').value = `Odcinek ${sections.all().length + 1}`;
+    let made = null;
+    const upd = (moved) => {
+      const A = $('#pkA'), B = $('#pkB');
+      if (+B.value - +A.value < 50) { if (moved === A) A.value = +B.value - 50; else B.value = +A.value + 50; }
+      pick = { a: +A.value, b: +B.value };
+      made = makeSection(points(pick.a, pick.b), '');
+      const hole = pts.slice(pick.a, pick.b + 1).some((p) => !p.ok), bad = made.len < COACH.minLenM ? `Za krótki, potrzeba co najmniej ${COACH.minLenM} m.` : made.len > COACH.maxLenM ? 'Za długi, najwyżej 4 km.' : hole ? 'W tym miejscu brakuje GPS. Przesuń początek albo koniec.' : '';
+      $('#pkText').textContent = `${fmt(made.len)} m${made.slope === null ? '' : `, średnio ${fmt(made.slope)}°`}. ${bad || (made.slope > 15 ? 'Dość stromo jak na ćwiczenia.' : '')}`;
+      $('#pkSave').disabled = !!bad;
+      draw();
+      if (moved) show(+moved.value);
+    };
+    for (const id of ['#pkA', '#pkB']) $(id).addEventListener('input', (e) => upd(e.target));
+    $('#pkNo').addEventListener('click', () => { closePicker(); draw(); });
+    $('#pkSave').addEventListener('click', () => {
+      const name = $('#pkName').value.trim() || `Odcinek ${sections.all().length + 1}`;
+      try { sections.add({ ...made, name }); } catch (e) { banner(`Nie udało się zapisać odcinka: ${errText(e)}`, 8); return; }
+      closePicker(); draw(); renderCoachNote();
+      banner(settings.get().on ? `Zapisano: ${name}.` : `Zapisano: ${name}. Trenera włączysz na karcie Jazda.`, 6);
+    });
+    upd(null);
+    $('#trackMap').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
   draw();
   show(null);
   return { edges, kinds, show, playing: (on) => m3?.playing(on) };
@@ -1125,7 +1227,8 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-28a';  // bump on changes: confirms the phone loaded the new code
+renderCoachNote();
+const APP_BUILD = '2026-12-28b';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

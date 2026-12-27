@@ -1,6 +1,6 @@
 {
- "id": "2026-12-28a-f1deed6",
- "note": "Mapa topograficzna 3D z trasą. Poprawki po pierwszym dniu na stoku: przeciążenia bez uderzeń, całe wyciągi, skręty tylko ze zjazdów, lepsze wykrywanie chodzenia.",
+ "id": "2026-12-28b-85a5d1f",
+ "note": "Trener głosowy na odcinkach, które wybierzesz z nagranych przejazdów. Przy zablokowanym telefonie wymaga instalacji 0.4.0 z komputera.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -21,6 +21,11 @@
    "path": "algorithms/calibration.js",
    "size": 8829,
    "sha256": "e1d7df0371599a4fb18e70b4416c16c500a3329ec11bc6edcd7620bfbebe1568"
+  },
+  {
+   "path": "algorithms/coach.js",
+   "size": 14455,
+   "sha256": "50a80c66123aebcf11d0456a8fbeaa8daedabfcc66dceba0fd22dc38f4d00ff8"
   },
   {
    "path": "algorithms/gps.js",
@@ -69,8 +74,8 @@
   },
   {
    "path": "css/app.css",
-   "size": 20355,
-   "sha256": "b1108323a030d2779395f7b94c39f9eb10533f73bf5c2298248fd63a31834eb0"
+   "size": 21514,
+   "sha256": "023b12468229842351270d65f02df15b129ef8b0c2ca7583ab5d7f612b4002f6"
   },
   {
    "path": "fw/edgemaster-0.1.6.gbl",
@@ -79,13 +84,13 @@
   },
   {
    "path": "index.html",
-   "size": 8928,
-   "sha256": "127c2f33264ed82cbae885d3583131658a0628c6ced8f74a3b68719f4a71a2b3"
+   "size": 10240,
+   "sha256": "33ef850d5e773d9e1e8406e5f072a9f33ece561063145ee50a96a17fc2e021b4"
   },
   {
    "path": "js/app.js",
-   "size": 64346,
-   "sha256": "635d0c9c3d48ed0b941c52e8dd0d8353443dd57a1ba46a5d50baac619f68188a"
+   "size": 71542,
+   "sha256": "4bcdcb7e24751b261c1f706233a45dce1c4003ba9afc37549096ff2f2bdf5392"
   },
   {
    "path": "js/boot3d.js",
@@ -96,6 +101,11 @@
    "path": "js/charts.js",
    "size": 5296,
    "sha256": "09e2b48695f700aa8d86a08096fe24a6f0ef59cd54fb77085fbde56674149a48"
+  },
+  {
+   "path": "js/coach.js",
+   "size": 4167,
+   "sha256": "9c9cdc9edb51c95fc37e15eca4af7e4c35de7d3c3d9d73219bca9a1b678d3c7a"
   },
   {
    "path": "js/device.js",
@@ -119,8 +129,8 @@
   },
   {
    "path": "js/native.js",
-   "size": 96527,
-   "sha256": "0b6ea3242d884099743a4ef7cd0159643cde35acfba080cfc820f46c639934dd"
+   "size": 96778,
+   "sha256": "9832d48c1578f2b1d02fee56314571e9cfdb4a14c5d389a3a2e28bb2d1409d5b"
   },
   {
    "path": "js/recorder.js",
@@ -150,7 +160,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "7798306e15aa04c23f3c436bc001e3413f34f87c11ba5f4bca14719a5ff03b73"
+   "sha256": "7279b43368b30d128def3cb7d0dc591f8cc012305db26b43a9d4b0e3a44ba18c"
   }
  ]
 }

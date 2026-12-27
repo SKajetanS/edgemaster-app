@@ -54,6 +54,8 @@
           <div id="spdBox" hidden><span class="v" id="stSpd">–</span><span class="k">km/h</span></div>
         </div>
 
+        <div class="group flat"><button class="line-btn" data-go="coach"><span>Trener głosowy<span class="exp" id="coachNote"></span></span></button></div>
+
         <details id="signals">
           <summary>Sygnały z czujnika</summary>
           <div class="seg" id="chartSide">
@@ -77,6 +79,25 @@
     <section id="tab-sessions" class="tab page">
       <div id="sessionList"></div>
       <div id="sessionDetail" hidden></div>
+    </section>
+
+    <!-- COACH (opened from the ride tab) -->
+    <section id="tab-coach" class="tab page">
+      <button class="link back" data-go="live">Jazda</button>
+      <h1>Trener głosowy</h1>
+      <p>Na odcinkach, które wybierzesz, trener mówi w słuchawce, co poprawić. Zapowiada ćwiczenie, patrzy na kilka skrętów, daje jedną uwagę i sprawdza, czy pomogła.</p>
+      <div class="group metrics">
+        <label class="metric"><span class="k">Trener<span class="exp">działa w czasie nagrywania przejazdu</span></span><input type="checkbox" class="switch" id="coachOn"></label>
+      </div>
+      <button id="btnVoice" class="btn wide">Sprawdź głos</button>
+      <p class="fine" id="voiceNote"></p>
+
+      <h2>Ćwiczenie</h2>
+      <div class="group" id="exList" role="radiogroup" aria-label="Ćwiczenie"></div>
+
+      <h2>Odcinki do nauki</h2>
+      <div id="secList"></div>
+      <p class="fine">Uwagi są próbne i nie sprawdził ich żaden instruktor. Trener porównuje skręty między sobą i jedną nartę z drugą. Nie widzi innych ludzi na stoku, nacisku na narty ani sylwetki. Słuchaj cicho i zostaw jedno ucho wolne.</p>
     </section>
 
     <!-- CALIBRATION (opened from the sensors tab) -->
