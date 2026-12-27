@@ -1,14 +1,16 @@
 // What was going on in a recording besides skiing: walking, lifts, standing. UI-free.
-// EXPERIMENTAL: the limits were chosen on made-up movements, not on recordings from the slope.
+// EXPERIMENTAL: the limits for walking were set on the first recordings from the slope (27 Dec 2026,
+// one person): no window of skiing or of a lift is taken for walking. How much of the walking is
+// found is not known exactly, nobody wrote it down.
 //
-//  * walk - each boot swings forwards and back once per double step and stands almost still in
-//           between; that rhythm, at 0.8-2.2 s, is what is looked for. In turns the boot never rests
-//           and tilts sideways instead.
+//  * walk - each boot swings forwards and back, much more than sideways, and the boots take turns:
+//           one moves while the other stands. In turns both move together and tilt sideways. Where
+//           that is not clear, or with one boot only, the rhythm of the steps (0.8-2.2 s) decides.
 //  * lift - from the track (the phone gains height), see gps.js. The boots alone cannot tell a
 //           chair lift from standing in a queue, so without a track it is only 'rest'.
 //  * rest - hardly any movement for a minute or more.
 const STEP = 1000, WIN = 5000, FS = 25;
-const MIN_WALK_MS = 6000, JOIN_MS = 5000, MIN_REST_MS = 60000, WALK_MAX_V = 2.5;
+const MIN_WALK_MS = 6000, JOIN_MS = 8000, MIN_REST_MS = 60000, WALK_MAX_V = 2.5;
 
 /** Means over equal steps of 1/FS s; NaN where the samples have a hole. */
 function binned(t, x, t0, n) {
@@ -17,8 +19,8 @@ function binned(t, x, t0, n) {
   return sum.map((s, k) => (cnt[k] ? s / cnt[k] : NaN));
 }
 
-/** Rhythm of steps in one window of one boot. @returns 'walk' | 'rest' | 'other' | null (no data) */
-export function windowKind(gx, gy, gm, g) {
+/** One boot in one window. @returns {{rest, steps, rhythm}} | null (no data); steps: moves like in walking, rhythm: with a regular beat */
+function bootWindow(gx, gy, gm, g) {
   const n = gy.length;
   let mx = 0, my = 0, mg = 0;
   for (let i = 0; i < n; i++) { if (Number.isNaN(gy[i])) return null; mx += gx[i] / n; my += gy[i] / n; mg += g[i] / n; }
@@ -28,15 +30,30 @@ export function windowKind(gx, gy, gm, g) {
     if (gm[i] < 30) quiet++;
     peak = Math.max(peak, Math.abs(gy[i]));
   }
-  if (Math.sqrt(calm) < 6 && Math.sqrt(vg) < 0.05) return 'rest';
-  if (peak < 60 || quiet < 0.25 * n || vy < vx) return 'other';
+  if (Math.sqrt(calm) < 6 && Math.sqrt(vg) < 0.05) return { rest: true, steps: false, rhythm: false };
+  const steps = peak >= 60 && vy > vx;
+  if (peak < 90 || quiet < 0.2 * n || vy < 1.3 * 1.3 * vx) return { rest: false, steps, rhythm: false };
   let best = 0;
   for (let lag = Math.round(0.8 * FS); lag <= 2.2 * FS; lag++) {
     let c = 0, a = 0, b = 0;
     for (let i = lag; i < n; i++) { const u = gy[i] - my, v = gy[i - lag] - my; c += u * v; a += u * u; b += v * v; }
     best = Math.max(best, c / Math.sqrt(a * b || 1));
   }
-  return best > 0.55 ? 'walk' : 'other';
+  return { rest: false, steps, rhythm: best > 0.45 };
+}
+/** Correlation of the movement of both boots: negative when they take turns. */
+function together(a, b) {
+  const n = a.length, ma = a.reduce((s, x) => s + x, 0) / n, mb = b.reduce((s, x) => s + x, 0) / n;
+  let c = 0, u = 0, v = 0;
+  for (let i = 0; i < n; i++) { const p = a[i] - ma, q = b[i] - mb; c += p * q; u += p * p; v += q * q; }
+  return c / Math.sqrt(u * v || 1);
+}
+/** @param {ArrayLike<number>[][]} w  per boot [gx, gy, gm, g]. @returns 'walk' | 'rest' | 'other' */
+export function windowKind(w) {
+  const k = w.map((x) => bootWindow(...x)), ok = k.filter(Boolean);
+  if (ok.length && ok.every((x) => x.rest)) return 'rest';
+  if (ok.length === 2 && ok.every((x) => x.steps) && together(w[0][2], w[1][2]) < -0.1) return 'walk';
+  return ok.length && ok.every((x) => x.rhythm) ? 'walk' : 'other';
 }
 
 /**
@@ -57,9 +74,8 @@ export function activities(boots, track) {
     const t = t0 + (s + 0.5) * STEP, seg = track?.segs.find((x) => t >= x.t0 && t <= x.t1 && x.kind !== 'rest');
     if (seg) { kinds.push(seg.kind === 'run' ? 'ski' : 'lift'); continue; }
     const a = Math.min(Math.max(0, n - W), Math.max(0, Math.round(((s + 0.5) * STEP - WIN / 2) / 1000 * FS)));
-    const k = sig.map((q) => windowKind(...q.map((x) => x.subarray(a, a + W)))).filter(Boolean), p = at(t);
-    const slow = !p?.ok || p.v < WALK_MAX_V;
-    kinds.push(k.length && k.every((x) => x === 'rest') ? 'rest' : slow && k.includes('walk') && !k.includes('rest') ? 'walk' : 'other');
+    const k = windowKind(sig.map((q) => q.map((x) => x.subarray(a, a + W)))), p = at(t);
+    kinds.push(k === 'walk' && p?.ok && p.v >= WALK_MAX_V ? 'other' : k);
   }
   const group = () => kinds.reduce((o, k, i) => { const p = o[o.length - 1]; if (p?.kind === k) p.b = i + 1; else o.push({ kind: k, a: i, b: i + 1 }); return o; }, []);
   const fill = (s, k) => kinds.fill(k, s.a, s.b);

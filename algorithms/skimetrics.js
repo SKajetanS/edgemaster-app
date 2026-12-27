@@ -110,6 +110,7 @@ function zeroCrossNear(x, iCenter, halfWin) {
 }
 
 const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : NaN);
+const LOAD_HZ = 2;
 const std = (a) => {
   if (a.length < 2) return NaN;
   const m = mean(a);
@@ -119,8 +120,8 @@ const std = (a) => {
 export const symmetryIndex = (a, b) => (a + b === 0 ? 0 : (200 * (a - b)) / (a + b));
 
 /**
- * @param {{left:object, right:object}} boots
- * @param {object} o   exclude: [{t0, t1}] parts that are not skiing (lifts)
+ * @param {{left:object, right:object}} boots   {t, roll, acc: [ax, ay, az] (g, any axes) or g}
+ * @param {object} o   exclude: [{t0, t1}] parts that are not skiing, see notSkiing() in gps.js
  */
 export function analyzeSession(boots, { fs = 50, fcEdge = 1.5, edgeThr = 6, minTurnS = 0.4, maxTurnS = 6, exclude = [] } = {}) {
   const L = boots.left, R = boots.right;
@@ -133,10 +134,18 @@ export function analyzeSession(boots, { fs = 50, fcEdge = 1.5, edgeThr = 6, minT
   const tg = new Float64Array(n);
   for (let i = 0; i < n; i++) tg[i] = t0 + (i * 1000) / fs;
 
+  // Load: the acceleration below 2 Hz. Knocks from the snow reach 10 g and say nothing about the
+  // turn. Filtered axis by axis, so that vibration does not add up as in the size of the vector.
+  const load = (B) => {
+    const m = B.t.length, hz = (1000 * (m - 1)) / (B.t[m - 1] - B.t[0]);
+    if (!B.acc) return lowpass(B.g, LOAD_HZ, hz);
+    const [x, y, z] = B.acc.map((a) => lowpass(a, LOAD_HZ, hz));
+    return x.map((v, i) => Math.hypot(v, y[i], z[i]));
+  };
   const prep = (B) => {
     if (!B || B.t.length <= 10) return null;
     const roll = lowpass(resample(B.t, B.roll, tg), fcEdge, fs);
-    const g = resample(B.t, B.g, tg);
+    const g = resample(B.t, load(B), tg);
     const rollRate = derivative(roll, fs);
     return { roll, g, rollRate, rollAcc: derivative(rollRate, fs) };
   };

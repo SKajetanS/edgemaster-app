@@ -221,6 +221,24 @@ details[open] > summary::after { transform: translateY(5px) rotate(-135deg); }
 .plot .chart { touch-action: pan-y; }
 .playhead { position: absolute; top: 20px; bottom: 0; left: -1px; width: 2px; background: var(--ink); pointer-events: none; }
 .spot { position: absolute; top: -10px; left: -10px; width: 20px; height: 20px; border: 3px solid #fff; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 1.5px var(--ink); pointer-events: none; }
+/* topographic map in 3D over the whole screen */
+.m3-open, .m3-open body { overflow: hidden; }
+.m3 { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: #dbe9f5; }
+.m3 canvas { flex: 1; min-height: 0; width: 100%; display: block; touch-action: none; }
+.m3-top { position: absolute; left: 0; right: 0; top: var(--safe-t); padding: 12px; display: flex; justify-content: space-between; pointer-events: none; }
+.m3-btn { min-width: 48px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 13px; background: var(--bg); color: var(--ink); font-weight: 600; pointer-events: auto; }
+.m3-btn:active { background: var(--fill); }
+.m3-top .m3-btn { box-shadow: 0 1px 6px rgba(13, 32, 48, .22); }
+.m3-north { padding: 0; display: grid; place-items: center; } .m3-north svg { width: 28px; height: 28px; }
+.m3-low { padding: 14px 16px calc(8px + var(--safe-b)); background: var(--bg); }
+.m3-row { display: flex; align-items: center; gap: 14px; }
+.m3-info { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 15px; font-variant-numeric: tabular-nums; }
+.m3-info b { font-size: 17px; } .m3-info span { min-height: 21px; color: var(--dim); }
+.m3-rate { padding: 0 8px; background: var(--fill); font-variant-numeric: tabular-nums; }
+.m3 .rp-pos { width: 100%; margin: 0; touch-action: none; }
+.m3-credit { margin: 0; font-size: 11px; line-height: 1.35; color: var(--dim); } .m3-credit a { color: inherit; }
+.m3-msg { position: absolute; left: 24px; right: 24px; top: 38%; max-width: 360px; margin: 0 auto; padding: 18px; border-radius: 14px; background: var(--bg); text-align: center; }
+.m3-msg[hidden] { display: none; } .m3-msg .progress { margin: 12px 0 0; } .m3-msg p { margin: 6px 0 14px; }
 .map-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; font-size: 13px; color: var(--dim); }
 .map-key i { display: inline-block; width: 16px; height: 4px; margin-right: 6px; border-radius: 2px; vertical-align: 3px; }
 .map-read { min-height: 22px; margin-top: 10px; font-size: 15px; font-variant-numeric: tabular-nums; }

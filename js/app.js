@@ -3,7 +3,8 @@ import { EdgeMasterDevice, errText } from './device.js';
 import { SimDevice, simGps } from './sim.js';
 import { GpsLogger, gpsSource } from './gps.js';
 import { drawTrack, EDGE_STEPS, LIFT } from './map.js';
-import { analyzeTrack, turnRadii } from '../algorithms/gps.js';
+import { openMap3d } from './map3d.js';
+import { analyzeTrack, notSkiing, turnRadii } from '../algorithms/gps.js';
 import { estimatePath } from '../algorithms/path.js';
 import { snowAngles, flexInTurns } from '../algorithms/slope.js';
 import { exampleSession } from '../algorithms/simrun.js';
@@ -11,7 +12,7 @@ import { Replay } from './replay.js';
 import { Recorder, sessionsDb, sessionToCsv, recordingJournal } from './recorder.js';
 import { StripChart, drawSessionChart } from './charts.js';
 import { BootView } from './boot3d.js';
-import { BootProcessor, rawToUnits } from '../algorithms/pipeline.js';
+import { ACC_LSB_G, BootProcessor, rawToUnits } from '../algorithms/pipeline.js';
 import { hostNow } from '../algorithms/timesync.js';
 import { analyzeSession, METRIC_INFO } from '../algorithms/skimetrics.js';
 import * as cal from '../algorithms/calibration.js';
@@ -114,7 +115,7 @@ async function addDevice(dev) {
   dev.addEventListener('reconnected', () => onReconnected(dev));
   dev.addEventListener('restarted', (e) => {
     state.proc.get(dev.id)?.reset();
-    if (state.live.has(dev.id)) state.live.set(dev.id, { t: [], roll: [], g: [] });
+    if (state.live.has(dev.id)) state.live.set(dev.id, { t: [], roll: [], acc: [[], [], []] });
     if (state.recorder.sensorRestarted(dev, e.detail.clock)) banner(`${dev.name} był wyłączony. Przejazd ma jego dane tylko do tej chwili.`, 10);
   });
   dev.addEventListener('state', (e) => { if (e.detail.state === 'reconnecting') state.recorder.note(`${dev.name} disconnected`); });
@@ -129,7 +130,7 @@ async function addDevice(dev) {
     try { await dev.setSide(dev.calibration.side); } catch { /* keep unassigned */ }
   }
   state.proc.set(dev.id, new BootProcessor(dev.calibration));
-  state.live.set(dev.id, { t: [], roll: [], g: [] });
+  state.live.set(dev.id, { t: [], roll: [], acc: [[], [], []] });
   state.devices = state.devices.filter((d) => d.id !== dev.id).concat(dev);
   // an unfinished recording of this sensor continues before new data arrives
   let resumed = 'none';
@@ -351,13 +352,13 @@ function onPacket(dev, pkt) {
       chartAcc.push(t, out.accB);
       chartGyr.push(t, out.gyrB);
     }
-    lv.t.push(t); lv.roll.push(out.roll); lv.g.push(out.g);
+    lv.t.push(t); lv.roll.push(out.roll); s.acc.forEach((x, k) => lv.acc[k].push(x));
     if (state.capture && performance.now() < state.capture.until) {
       const arr = state.capture.data.get(dev.id);
       if (arr) arr.push({ t, acc: s.acc, gyr: s.gyr });
     }
   }
-  while (lv.t.length && lv.t[0] < lv.t[lv.t.length - 1] - 60000) { lv.t.shift(); lv.roll.shift(); lv.g.shift(); }
+  while (lv.t.length && lv.t[0] < lv.t[lv.t.length - 1] - 60000) { lv.t.shift(); lv.roll.shift(); lv.acc.forEach((a) => a.shift()); }
   if (out) {
     view.set(sk, out.q);
     const S = sk === 'left' ? 'L' : 'R', el = $(`#edge${S}`);
@@ -619,10 +620,10 @@ function processSession(session) {
   const boots = {};
   session.devices.forEach((d, i) => {
     const sk = sideKey(d.side) ?? (i === 0 ? 'left' : 'right');
-    boots[sk] = { t: Array.from(d.t), roll: Array.from(processed[i].roll), g: Array.from(processed[i].g) };
+    boots[sk] = { t: Array.from(d.t), roll: Array.from(processed[i].roll), acc: [0, 1, 2].map((k) => Float32Array.from(d.t, (_, j) => d.raw[j * 6 + k] * ACC_LSB_G)) };
   });
   const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: processed[i].gx, gy: processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);
-  const analysis = analyzeSession(boots, { exclude: [...(track?.segs.filter((x) => x.kind === 'lift') ?? []), ...act.segs.filter((x) => x.kind === 'walk')] });
+  const analysis = analyzeSession(boots, { exclude: notSkiing(track, act.segs) });
   const sidecut = session.sidecut ?? readSidecut();
   const radii = turnRadii(analysis.turns ?? [], session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), track, sidecut);
   const flex = session.devices.map((d, i) => (processed[i].flex ? flexInTurns(analysis.turns ?? [], d.t, processed[i].flex) : null));
@@ -644,6 +645,7 @@ async function renderSessions() {
   if (!items.length) { list.innerHTML = '<h1>Przejazdy</h1><div class="empty"><h2>Jeszcze nic tu nie ma</h2><p>Każdy przejazd nagrany na karcie „Jazda” pojawi się tutaj razem z analizą skrętów.</p></div>'; addExample(list); return; }
   list.innerHTML = '<h1>Przejazdy</h1>';
   let day = null, group = null;
+  const fresh = counted.all();
   for (const s of items) {
     const w = when(s.startedAt);
     if (w.day !== day) {
@@ -651,9 +653,9 @@ async function renderSessions() {
       list.insertAdjacentHTML('beforeend', `<h2>${day}</h2><div class="group"></div>`);
       group = list.lastElementChild;
     }
-    const n = s.summary?.turnCount, el = document.createElement('button');
+    const sum = fresh[s.id] ?? s.summary, n = sum?.turnCount, el = document.createElement('button');
     el.className = 'session-item';
-    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}${s.summary?.maxSpeed > 1 ? `, ${kmh(s.summary.maxSpeed)} km/h` : ''}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
+    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}${sum?.maxSpeed > 1 ? `, ${kmh(sum.maxSpeed)} km/h` : ''}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
     el.addEventListener('click', () => openSession(s.id));
     group.appendChild(el);
   }
@@ -677,10 +679,17 @@ const kmh = (v) => (v * 3.6).toFixed(0);
 const metres = (v) => (!Number.isFinite(v) ? '–' : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}<small> km</small>` : `${v.toFixed(0)}<small> m</small>`);
 const plain = (html) => html.replace(/<\/?small>/g, '');
 const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d).replace(/^-(0(\.0+)?)$/, '$1') : '–');   // no "-0"
+/** Results of the present analysis for the list; a ride recorded with an older version keeps its old ones inside. */
+const counted = {
+  all() { try { return JSON.parse(localStorage.getItem('em.counted')) ?? {}; } catch { return {}; } },
+  set(id, v) { try { localStorage.setItem('em.counted', JSON.stringify({ ...this.all(), [id]: v })); } catch { /* the list shows the old number */ } },
+  drop(id) { const a = this.all(); delete a[id]; try { localStorage.setItem('em.counted', JSON.stringify(a)); } catch { /* ignore */ } },
+};
 const openSession = async (id) => showSession(await sessionsDb.get(id));
 /** A stored session, or the made-up example, which is not in the database. */
 function showSession(s) {
   const { processed, analysis, track, radii, sidecut, snow, flex, act } = processSession(s);
+  if (!s.simulated && analysis.ok) counted.set(s.id, { turnCount: analysis.summary.turnCount, maxSpeed: track?.maxSpeed ?? null });
   const det = $('#sessionDetail');
   $('#sessionList').hidden = true;
   det.hidden = false;
@@ -736,6 +745,7 @@ function showSession(s) {
   $('#bDel')?.addEventListener('click', async () => {
     if (!confirm('Usunąć ten przejazd z telefonu? Tej operacji nie można cofnąć.')) return;
     await sessionsDb.delete(s.id);
+    counted.drop(s.id);
     renderSessions();
   });
   $('#bCsv')?.addEventListener('click', () => exportCsv(s, processed.map((p) => p.live ?? p)));
@@ -750,7 +760,7 @@ function activityHtml({ total }, track) {
   const rows = [['ski', 'Zjazdy'], ['lift', 'Wyciąg'], ['walk', 'Chodzenie'], ['rest', track ? 'Postój' : 'Postój lub spokojny wyciąg'], ['other', 'Inny ruch']].filter(([k]) => total[k] >= 1);
   if (!rows.some(([k]) => k !== 'other')) return '';
   return `<h2>Przebieg, wskaźnik próbny</h2><div class="group metrics">${rows.map(([k, label]) => `<div class="metric"><span class="k">${label}</span><span class="v">${duration(total[k])}</span></div>`).join('')}</div>
-    <p class="fine">Chodzenie jest rozpoznawane po rytmie kroków, a zjazdy i wyciąg po GPS. Skręty wykryte w czasie chodzenia i na wyciągu nie są liczone.</p>`;
+    <p class="fine">Chodzenie jest rozpoznawane po ruchu butów na przemian, a zjazdy i wyciąg po GPS. Skręty są liczone tylko w zjazdach, a bez trasy wszędzie poza chodzeniem.</p>`;
 }
 const speedHtml = (track, r = track.runs) => `<div class="stats second">
       <div><span class="v">${kmh(track.maxSpeed)}<small> km/h</small></span><span class="k">maks. prędkość</span></div>
@@ -765,6 +775,7 @@ function trackHtml(track, s) {
       <div class="plot"><canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas><i class="spot" id="mapSpot" hidden></i></div>
       <div class="map-read" id="mapRead"></div>
     </div>
+    ${sim ? '' : '<div class="group"><button class="line-btn" id="btnMap3d"><span>Mapa topograficzna 3D<span class="exp">wymaga internetu, serwery map widzą, jaki obszar oglądasz</span></span></button></div>'}
     ${r.length ? `<div class="group" id="runList">${r.map((x, i) => `<button class="run-item" aria-pressed="false" data-run="${i}"><span>Zjazd ${i + 1}<span class="exp">${duration((x.t1 - x.t0) / 1000)}, średnie nachylenie ${fmt(x.slopeDeg)}°</span></span><span class="v">${kmh(x.maxSpeed)} km/h<span class="exp">${plain(metres(x.dist))}, ${plain(metres(x.drop))} w pionie</span></span></button>`).join('')}</div>`
     : '<p class="fine">Nie rozpoznano zjazdu: do tego potrzeba co najmniej 15 s jazdy i 12 m różnicy wysokości.</p>'}`;
 }
@@ -803,7 +814,7 @@ function setupReplay(s, processed, analysis, track) {
       head.style.transform = `translateX(${((plot.clientWidth * Math.min(span, Math.max(0, t - from))) / span).toFixed(1)}px)`;
       map?.show(o.i);
     },
-    onPlay(on) { play.classList.toggle('on', on); play.setAttribute('aria-label', on ? 'Zatrzymaj' : 'Odtwórz'); },
+    onPlay(on) { map?.playing(on); play.classList.toggle('on', on); play.setAttribute('aria-label', on ? 'Zatrzymaj' : 'Odtwórz'); },
   });
   pos.min = replay.t0; pos.max = replay.t1;
   replay.mount($('#replay'));
@@ -830,12 +841,14 @@ function setupMap(track, pts, analysis, seek) {
     const x = turns[k];
     return x && x.tStart <= p.t ? Math.max(x.maxEdgeL ?? 0, x.maxEdgeR ?? 0) : null;
   });
-  let sel = null, plan = null;
+  let sel = null, plan = null, m3 = null;
+  const words = (i) => `${kmh(pts[i].v)} km/h${edges[i] === null ? '' : `, kąt w skręcie ${fmt(edges[i])}°`}`;
   const show = (i) => {
     const p = i === null ? null : pts[i], xy = p && plan?.at(i);
+    if (m3) m3.show(i);
     spot.hidden = !xy;
     if (xy) spot.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
-    read.textContent = p ? `${kmh(p.v)} km/h${edges[i] === null ? '' : `, kąt w skręcie ${fmt(edges[i])}°`}` : 'Dotknij trasy, żeby przejść do tego miejsca.';
+    read.textContent = p ? words(i) : 'Dotknij trasy, żeby przejść do tego miejsca.';
   };
   const draw = () => { plan = drawTrack(c, pts, { kind: (i) => kinds[i], edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }); };
   const touch = (e) => { const r = c.getBoundingClientRect(), i = plan.near(e.clientX - r.left, e.clientY - r.top); if (i !== null) { seek(pts[i].t); show(i); } };
@@ -849,9 +862,29 @@ function setupMap(track, pts, analysis, seek) {
     if (sel) { seek(sel.t0); c.scrollIntoView({ block: 'nearest' }); }
     else show(replay?.place()?.i ?? null);
   }));
+  const RATES = [1, 4, 16], label = () => `${replay?.rate === 0.25 ? '¼' : replay?.rate ?? 1}×`;
+  const setRate = (r) => { if (replay) replay.rate = r; $$('#rpRate button').forEach((x) => x.classList.toggle('on', Number(x.dataset.rate) === r)); };
+  const open3d = () => {
+    const from = sel ? idx(sel.t0) : 0, to = sel ? idx(sel.t1) : pts.length - 1;
+    m3 = openMap3d({
+      track, pts, kinds, edges, from, to, rate: label(),
+      title: sel ? `Zjazd ${runs.indexOf(sel) + 1}` : 'Cały przejazd',
+      read: (i) => `${kmh(pts[i].v)} km/h${edges[i] === null ? '' : `, kąt ${fmt(edges[i])}°`}`,
+      onSeek: (i) => seek(pts[i].t),
+      onPlay: () => { const i = replay?.place()?.i; if (i !== undefined && (i < from || i >= to - 1)) seek(pts[from].t); replay?.toggle(); },
+      onRate: () => { setRate(RATES[(RATES.indexOf(replay?.rate) + 1) % RATES.length]); return label(); },
+      onClose: () => { m3 = null; if (replay) { replay.covered = false; replay.toggle(false); if (replay.rate > 4) setRate(4); } },
+      onRetry: open3d,
+    });
+    if (replay) replay.covered = true;
+    const i = replay?.place()?.i ?? -1;
+    if (i < from || i > to) seek(pts[from].t); else m3.show(i);
+    m3.playing(!!replay?.playing);
+  };
+  $('#btnMap3d')?.addEventListener('click', open3d);
   draw();
   show(null);
-  return { edges, kinds, show };
+  return { edges, kinds, show, playing: (on) => m3?.playing(on) };
 }
 
 async function exportCsv(session, processed) {
@@ -1092,7 +1125,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-27b';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-28a';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

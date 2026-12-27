@@ -131,11 +131,42 @@ export function fitSampleClock(seq, tUs, { nominalPeriodUs = 1e6 / 104, tolUs = 
     use = next;
   }
   const ok = Math.abs(b / nominalPeriodUs - 1) < 0.06 && inliers >= 0.8 * n;
+  if (!ok) { const c = fitDrifting(seq, tUs, nominalPeriodUs, tolUs); if (c) return c; }
   return {
     ok, reason: ok ? '' : 'timestamps not linear (time gap or bad clock)',
     periodUs: b, hz: 1e6 / b, inlierFrac: inliers / n,
     t: (s) => a + b * (s - s0),
   };
+}
+
+/**
+ * Long recordings: the rate of the IMU moves by about 0.01 % with its temperature (seen on the
+ * slope, up to 90 ms off one line in 2 h). A line with a slowly changing correction: the median
+ * deviation of every 30 s, joined by straight lines. A real gap in time bends it too sharply -> null.
+ */
+function fitDrifting(seq, tUs, nominalPeriodUs, tolUs) {
+  const n = seq.length, s0 = seq[0], a = tUs[0], b = (tUs[n - 1] - a) / (seq[n - 1] - s0);
+  if (!(Math.abs(b / nominalPeriodUs - 1) < 0.06)) return null;
+  const step = Math.round(30e6 / b), ks = [], kr = [];
+  for (let i = 0; i < n;) {
+    const end = seq[i] - ((seq[i] - s0) % step) + step, r = [];
+    let sum = 0;
+    for (; i < n && seq[i] < end; i++) { r.push(tUs[i] - (a + b * (seq[i] - s0))); sum += seq[i] - s0; }
+    if (r.length < 200) continue;
+    ks.push(sum / r.length); kr.push(r.sort((x, y) => x - y)[r.length >> 1]);
+  }
+  if (ks.length < 3) return null;
+  for (let k = 1; k < ks.length; k++) if (Math.abs(kr[k] - kr[k - 1]) > 500e-6 * b * (ks[k] - ks[k - 1])) return null;
+  let k = 1;
+  const t = (s) => {
+    const x = s - s0;
+    while (k > 1 && x < ks[k - 1]) k--;
+    while (k < ks.length - 1 && x > ks[k]) k++;
+    return a + b * x + kr[k - 1] + ((kr[k] - kr[k - 1]) * (x - ks[k - 1])) / (ks[k] - ks[k - 1]);
+  };
+  let inliers = 0;
+  for (let i = 0; i < n; i++) if (Math.abs(tUs[i] - t(seq[i])) <= tolUs) inliers++;
+  return inliers >= 0.95 * n ? { ok: true, reason: '', drifting: true, periodUs: b, hz: 1e6 / b, inlierFrac: inliers / n, t } : null;
 }
 
 /** Unwraps u32 device timestamps of a stream (monotonic sequence). */

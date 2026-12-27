@@ -88,7 +88,7 @@ export class Replay {
       this.t += dt * this.rate;
       if (this.t >= this.t1) { this.t = this.t1; this.toggle(false); } else this.show();
     }
-    this.view.draw();
+    if (!this.covered) this.view.draw();       // under the 3D map nobody sees the skis
   }
 
   /** Point of the path at the current time: interpolated, null outside the track. */

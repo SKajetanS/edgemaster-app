@@ -1,6 +1,6 @@
 {
- "id": "2026-12-27b-6186586",
- "note": "Aktualizacja czujnika przez Bluetooth (0.1.6, próbna): czujnik śpi, gdy leży, i budzi się od ruchu. Przejazdy: chodzenie, wyciąg i postój.",
+ "id": "2026-12-28a-f1deed6",
+ "note": "Mapa topograficzna 3D z trasą. Poprawki po pierwszym dniu na stoku: przeciążenia bez uderzeń, całe wyciągi, skręty tylko ze zjazdów, lepsze wykrywanie chodzenia.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -9,8 +9,8 @@
  "files": [
   {
    "path": "algorithms/activity.js",
-   "size": 4632,
-   "sha256": "3faa7e9a01b3957928ec24b735ed03c27eaa1aa4bdb5c86d67c8f373b990ac99"
+   "size": 5695,
+   "sha256": "2cb345da7184206b38b148529928e700df7e890ce76b62772838e61f76e72165"
   },
   {
    "path": "algorithms/ahrs.js",
@@ -24,8 +24,13 @@
   },
   {
    "path": "algorithms/gps.js",
-   "size": 7057,
-   "sha256": "c7593154189b99fb831e3275fedc5f985bb8fcb6db02a48cc58809f0f9445bde"
+   "size": 8469,
+   "sha256": "9af67ca1531c159fbc0dce5dded0f3dcdfd393bf0d8839dc9e9440f6d6989deb"
+  },
+  {
+   "path": "algorithms/maptiles.js",
+   "size": 1755,
+   "sha256": "caaf6e57e4502dd73df18a96ea8a7cf3bb930944f8e5e18f942805680a01acf5"
   },
   {
    "path": "algorithms/math3d.js",
@@ -49,8 +54,8 @@
   },
   {
    "path": "algorithms/skimetrics.js",
-   "size": 10000,
-   "sha256": "b6f9c09737da54c698e007dcacafa2bc00c8ce529ce20fe61ed39075e5dd468e"
+   "size": 10560,
+   "sha256": "d1147797d674953bfcd39dc82c77f603412a9c9d6239de88658b152636c5fcfd"
   },
   {
    "path": "algorithms/slope.js",
@@ -59,13 +64,13 @@
   },
   {
    "path": "algorithms/timesync.js",
-   "size": 6608,
-   "sha256": "6479b8ae7420682ae4516aa660a1bc9aa1405def6b03a3230b0b16522fae304c"
+   "size": 8238,
+   "sha256": "edceeeec28ee5c4db11978030b45b566629e28c9d0bd7a23ab06f708117e3397"
   },
   {
    "path": "css/app.css",
-   "size": 18606,
-   "sha256": "a08f42d94134b8c4846023da74a17dbae6bc8273b9c92a5d6bdfffca80cd276f"
+   "size": 20355,
+   "sha256": "b1108323a030d2779395f7b94c39f9eb10533f73bf5c2298248fd63a31834eb0"
   },
   {
    "path": "fw/edgemaster-0.1.6.gbl",
@@ -79,13 +84,13 @@
   },
   {
    "path": "js/app.js",
-   "size": 61849,
-   "sha256": "11b4902e64957ba60ce86e68d5becef1df7c1133eba21a7fe8255b087ea70b83"
+   "size": 64346,
+   "sha256": "635d0c9c3d48ed0b941c52e8dd0d8353443dd57a1ba46a5d50baac619f68188a"
   },
   {
    "path": "js/boot3d.js",
-   "size": 26225,
-   "sha256": "930440f8fcb74ddcfa789889ec1a6612bc85f768eb2b09714cb6ce89ac9b09e8"
+   "size": 26232,
+   "sha256": "79b5b18000525d63ac43234e54bfd98434395982f0d74963717f46111a69954f"
   },
   {
    "path": "js/charts.js",
@@ -104,8 +109,13 @@
   },
   {
    "path": "js/map.js",
-   "size": 3511,
-   "sha256": "923538dd65b36a269f50b7a4695de9941b74b576edf40e798f956085246f9b2e"
+   "size": 3519,
+   "sha256": "3a9882e043b9e879302190c1cf3e7d2ae1ebdee8554cb604477cb5172e50e976"
+  },
+  {
+   "path": "js/map3d.js",
+   "size": 22545,
+   "sha256": "83b1c6c6c75ff3025554e1e03d6d2e7daef2ad1d695c0d989a8f39b8d94661bc"
   },
   {
    "path": "js/native.js",
@@ -119,8 +129,8 @@
   },
   {
    "path": "js/replay.js",
-   "size": 8072,
-   "sha256": "c8a5251f680cda666461e4cd2111063a5dc6a0763de77bd4ecf6a99c7e4d9902"
+   "size": 8138,
+   "sha256": "7d2cc5e456ce89a75a5fd91f48f405a75e32404ba61c83d53209a2dcc599abf9"
   },
   {
    "path": "js/sim.js",
@@ -140,7 +150,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "831da75c1dd47fbe4a35f4419ed5771f3b2ec8516c16472ef25c9819a31f7188"
+   "sha256": "7798306e15aa04c23f3c436bc001e3413f34f87c11ba5f4bca14719a5ff03b73"
   }
  ]
 }

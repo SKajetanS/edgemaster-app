@@ -1,5 +1,5 @@
 // Drawing of the recorded track: north up, same scale in both directions, no background map
-// (map tiles would tell a server where the user is, and there is often no network on a slope).
+// (works without a network and tells no server where the user is; the topographic map is in map3d.js).
 
 /** Edge angle steps, one hue from light to dark. */
 export const EDGE_STEPS = [

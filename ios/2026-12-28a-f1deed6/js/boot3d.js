@@ -176,7 +176,7 @@ async function loadGlb(url) {
 }
 
 // ------------------------------------------------------------------ mat4 (column-major)
-const mat4 = {
+export const mat4 = {
   mul(a, b) {
     const o = new Float32Array(16);
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
