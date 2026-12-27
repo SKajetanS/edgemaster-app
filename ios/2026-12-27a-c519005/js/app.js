@@ -32,6 +32,7 @@ const state = {
   recStart: 0,
   capture: null,               // calibration capture {until, data: Map(id -> samples[])}
   count: { from: Infinity, until: 0, left: 0, right: 0, g: 0 },   // turns of the current recording; from = Infinity: not counting
+  paused: new Set(),           // sensors told to stop measuring while the app is not on screen
   bg: null,                    // reception while the app is hidden {since, n, last, maxGap}
 };
 state.recorder.journal = recordingJournal;
@@ -356,6 +357,8 @@ async function onReconnected(dev) {
   log(`${dev.name}: połączono ponownie`);
   state.recorder.note(`${dev.name} reconnected`);
   try {
+    if (document.hidden && !state.recorder.active) { state.paused.add(dev); await dev.stopStream(); return; }
+    await state.recorder.keepLogging(dev);
     await dev.startStream(0);
     if (state.recorder.active) {
       await fillFromSensor(dev, 'after reconnect');
@@ -965,6 +968,15 @@ function evaluateStep(step, devs, data, panel) {
 // ---------------------------------------------------------------- background / lock screen
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') {
+    if (!state.recorder.active && !state.recBusy && !state.capture) {
+      // nobody looks and nothing is recorded: the sensors stop measuring and save their batteries
+      for (const d of state.devices) {
+        if (d.state !== 'connected' || !d.streaming) continue;
+        state.paused.add(d);
+        d.stopStream().catch((e) => log(`${d.name}: ${errText(e)}`));
+      }
+      return;
+    }
     state.recorder.note('app hidden (screen locked / background)');
     const now = hostNow();
     state.bg = { since: now, n: 0, last: now, maxGap: 0 };
@@ -972,6 +984,12 @@ document.addEventListener('visibilitychange', async () => {
     if (state.recorder.active) log(native ? 'Aplikacja w tle – odbieram dane dalej.' : 'Ekran zablokowany/aplikacja w tle – czujniki buforują dane we flash.');
     return;
   }
+  for (const d of state.paused) {
+    if (!state.devices.includes(d) || d.state !== 'connected') continue;   // onReconnected starts it
+    state.proc.get(d.id)?.reset();
+    d.startStream(0).catch((e) => log(`${d.name}: ${errText(e)}`));
+  }
+  state.paused.clear();
   const b = state.bg;
   state.bg = null;
   if (state.recBusy) return;     // STOP already fetches what is missing
@@ -1036,7 +1054,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-23b';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-27a';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

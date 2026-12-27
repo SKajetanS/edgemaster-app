@@ -253,7 +253,9 @@ export class Recorder extends EventTarget {
     if (!(this.pending || this.active) || !rec || rec.device === device) return 'none';
     const st = await device.refreshStatus();
     const ageS = (Date.now() - this.startedAt.getTime()) / 1000;
-    if (!(st.state & STATE.LOGGING) || st.uptimeS < ageS - 5 || st.nextSeq <= rec.store.maxSeq) { rec.lost = true; return 'lost'; }
+    // a sensor left alone for 50 min stops logging, but still has everything up to then
+    const has = (st.state & STATE.LOGGING) || (st.logNewest ?? -1) > rec.store.maxSeq;
+    if (!has || st.uptimeS < ageS - 5 || st.nextSeq <= rec.store.maxSeq) { rec.lost = true; return 'lost'; }
     const clock = rec.clock;
     clock.absorb(device.clock);
     device.clock = clock;
@@ -263,7 +265,17 @@ export class Recorder extends EventTarget {
       this.active = true;
       await this._startJournal();
     }
+    await this.keepLogging(device, st);
     return 'resumed';
+  }
+  /** Starts the log of the sensor again if it was left alone so long that it stopped it. */
+  async keepLogging(device, st = null) {
+    const rec = this.recs.get(device.id);
+    if (!this.active || rec?.device !== device || !(device.info?.caps & 1)) return;
+    st ??= await device.refreshStatus();
+    if (st.state & STATE.LOGGING) return;
+    await device.logStart();
+    this.note(`${device.name} had stopped logging, started again`);
   }
   /** The sensor was switched off and on: its log has stopped and sequence numbers and clock start
    *  again. The recording keeps what it has, on the clock of that time. */

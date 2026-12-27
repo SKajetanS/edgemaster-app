@@ -1,6 +1,6 @@
 {
- "id": "2026-12-23b-0fe4438",
- "note": "Przykładowy przejazd (symulacja) w Przejazdach, kąty względem śniegu i ugięcie buta po jeździe z GPS, przycisk Sprawdź GPS.",
+ "id": "2026-12-27a-c519005",
+ "note": "Oszczędzanie baterii: czujniki przestają mierzyć, gdy aplikacja jest w tle i nic nie nagrywasz.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -69,8 +69,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 57681,
-   "sha256": "0491c9b92f504a6031c6014392dd24eb50e60db7ebeb25f9999a6a04c20e192c"
+   "size": 58595,
+   "sha256": "c9d996a8225620f40be7a72c13b97694174466c1f524a540109058ac995660f4"
   },
   {
    "path": "js/boot3d.js",
@@ -104,8 +104,8 @@
   },
   {
    "path": "js/recorder.js",
-   "size": 24096,
-   "sha256": "5bb1f03da9baeb775565b6939459f9ce96bac7a91cc41b1f0a9df3eb5e8da8ab"
+   "size": 24745,
+   "sha256": "2f52f85e25872a1e0b489fc7fc82132e8fe7c29e0150f736e249a7e2604b106c"
   },
   {
    "path": "js/replay.js",
@@ -124,13 +124,13 @@
   },
   {
    "path": "protocol/protocol.js",
-   "size": 6328,
-   "sha256": "4b553ba209e47af13f4f143f399d05a28d4ac9bdea4f402d7c744da8a274d59e"
+   "size": 6345,
+   "sha256": "2b36affa9455b4747224a7527b53acb36ef1a11933e38eaf114c00de122377b8"
   },
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "6f386ed0b90ad9d45c7c67f30de3cd1c4e0b50c72f4f568ff36a0db2fb60098e"
+   "sha256": "ded762ab388a1131dd9de2584bda35f08855215ba268b36315a05b3afced927d"
   }
  ]
 }
