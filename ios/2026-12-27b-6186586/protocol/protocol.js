@@ -25,7 +25,7 @@ export const ODR = { HZ104: 0, HZ208: 1 };
 export const ODR_HZ = [104, 208];
 
 export const CAP = { FLASH_LOG: 1, ODR_208: 2, OTA: 4, EXT_ANTENNA: 8 };
-export const STATE = { STREAMING: 1, LOGGING: 2, USB: 4, CHARGING: 8, IMU_ERROR: 16, LOG_ERROR: 32 };
+export const STATE = { STREAMING: 1, LOGGING: 2, USB: 4, CHARGING: 8, IMU_ERROR: 16, LOG_ERROR: 32, STILL: 64 };
 export const PKT = { LIVE: 1, BACKFILL: 2 };
 export const PKT_FLAG = { FIFO_OVERRUN: 1, FIRST: 2, DELAYED: 4 };
 

@@ -15,7 +15,8 @@ import { BootProcessor, rawToUnits } from '../algorithms/pipeline.js';
 import { hostNow } from '../algorithms/timesync.js';
 import { analyzeSession, METRIC_INFO } from '../algorithms/skimetrics.js';
 import * as cal from '../algorithms/calibration.js';
-import { ODR_HZ, inspectGbl, SIDE, PRODUCT_ID } from '../protocol/protocol.js';
+import { activities } from '../algorithms/activity.js';
+import { ODR_HZ, inspectGbl, SIDE, STATE, PRODUCT_ID } from '../protocol/protocol.js';
 
 // Set by ios-app/src/native.js inside the iPhone app; undefined in a browser.
 const native = window.EdgeMasterNative ?? null;
@@ -100,13 +101,15 @@ function loadCal(uid) {
 function saveCal(uid, c) { localStorage.setItem(`cal:${uid}`, JSON.stringify(c)); }
 
 // ---------------------------------------------------------------- devices
+/** The sensor has not moved for minutes and stopped measuring; it goes on by itself (fw 0.1.6). */
+const isStill = (d) => d.state === 'connected' && !!(d.status?.state & STATE.STILL);
 function deviceSideName(d) { return d.side === 1 ? 'Lewy' : d.side === 2 ? 'Prawy' : 'Nieprzypisany'; }
 
 async function addDevice(dev) {
   if (state.devices.includes(dev)) { log(`${dev.name}: ten czujnik jest już dodany`); return; }
   dev.addEventListener('log', (e) => log(e.detail.msg));
   dev.addEventListener('state', () => { renderDevices(); updateRecordButton(); });
-  dev.addEventListener('status', () => renderDevices());
+  dev.addEventListener('status', () => { if (isStill(dev)) state.proc.get(dev.id)?.reset(); renderDevices(); });
   dev.addEventListener('packet', (e) => onPacket(dev, e.detail.pkt));
   dev.addEventListener('reconnected', () => onReconnected(dev));
   dev.addEventListener('restarted', (e) => {
@@ -181,10 +184,10 @@ function renderSides() {
   $('#simBadge').hidden = !state.devices.some((d) => d.simulated);
   for (const sk of ['left', 'right']) {
     const d = state.devices.find((x, i) => (sideKey(x.side) ?? (i === 0 ? 'left' : 'right')) === sk);
-    if (d?.state === 'connected') continue;
+    if (d?.state === 'connected' && !isStill(d)) continue;
     const S = sk === 'left' ? 'L' : 'R', el = $(`#edge${S}`);
     el.classList.add('none');
-    el.textContent = d ? 'brak sygnału' : 'brak czujnika';
+    el.textContent = d ? (isStill(d) ? 'śpi' : 'brak sygnału') : 'brak czujnika';
     $(`#fill${S}`).style.transform = 'scaleX(0)';
     $(`#peak${S}`).hidden = true;
     view.clear(sk);
@@ -226,7 +229,7 @@ function renderDevices() {
     const el = devPanels.get(d), st = d.status;
     $('.dev-name', el).textContent = `${d.name}${d.simulated ? ' (symulacja)' : ''}`;
     const conn = $('.conn', el);
-    conn.textContent = { connected: 'Połączony', connecting: 'Łączę…', reconnecting: 'Łączę ponownie…', disconnected: 'Rozłączony' }[d.state] ?? d.state;
+    conn.textContent = isStill(d) ? 'Śpi, obudzi się od ruchu' : { connected: 'Połączony', connecting: 'Łączę…', reconnecting: 'Łączę ponownie…', disconnected: 'Rozłączony' }[d.state] ?? d.state;
     conn.className = `conn ${d.state}`;
     $('.batt', el).innerHTML = st ? `${st.batteryPct}%<small>bateria</small>` : '';
     $('.volt', el).textContent = st ? `${(st.batteryMv / 1000).toFixed(2)} V` : '–';
@@ -234,6 +237,9 @@ function renderDevices() {
     $('.temp', el).textContent = st ? `${st.tempC.toFixed(1)} °C` : '–';
     $('.clk', el).textContent = d.clock?.valid ? `${d.clock.driftPpm.toFixed(0)} ppm, ${d.clock.bestRttMs.toFixed(0)} ms` : '–';
     $('.uid', el).textContent = d.info?.uid ?? '–';
+    const up = $('.b-fwnew', el);
+    up.hidden = !d.otaAvailable || !d.info || d.info.fwNum >= FW_NEW.num;
+    $('.exp', up).textContent = `wersja ${FW_NEW.text}, teraz jest ${d.info?.fw}`;
     $$('.side-seg button', el).forEach((b) => b.classList.toggle('on', Number(b.dataset.side) === d.side));
   }
   const todo = state.devices.filter((d) => !d.calibration).length;
@@ -241,6 +247,8 @@ function renderDevices() {
 }
 
 // ---------------------------------------------------------------- OTA UI
+/** Newest firmware, delivered with the app. */
+const FW_NEW = { text: '0.1.6', num: 0x000106, url: 'fw/edgemaster-0.1.6.gbl' };
 function setupOta(el, d) {
   const file = $('.ota-file', el), info = $('.ota-info', el), btn = $('.b-ota', el), bar = $('.progress .bar', el);
   if (!d.otaAvailable) {
@@ -248,7 +256,7 @@ function setupOta(el, d) {
     file.disabled = true;
     return;
   }
-  let image = null;
+  let image = null, uploading = false;
   file.addEventListener('change', async () => {
     image = null;
     btn.disabled = true;
@@ -265,15 +273,32 @@ function setupOta(el, d) {
       (newer ? '' : '<br><span class="bad">Wersja nie jest nowsza – urządzenie odrzuci (ochrona przed downgrade).</span>');
     if (pidOk && g.app) { image = buf; btn.disabled = false; }
   });
-  btn.addEventListener('click', async () => {
-    if (!image) return;
+  $('.b-fwnew', el).addEventListener('click', async () => {
+    const bat = d.status?.batteryPct ?? 100;
+    if (d.state !== 'connected') { banner(`${d.name}: najpierw połącz czujnik.`, 6); return; }
+    if (bat < 20) { banner(`${d.name}: bateria ${bat}%. Naładuj czujnik przed aktualizacją.`, 8); return; }
+    if (!confirm(`Wgrać wersję ${FW_NEW.text} do ${d.name}? To wersja próbna. Trwa kilka minut: trzymaj telefon przy czujniku i nie wyłączaj go. Powrót do starszej wersji wymaga kabla USB.`)) return;
+    $('details', el).open = true;
+    try {
+      const r = await fetch(FW_NEW.url);
+      if (!r.ok) throw new Error(`brak pliku (${r.status})`);
+      const buf = await r.arrayBuffer(), g = inspectGbl(buf);
+      if (!g.ok || !g.signed || g.app?.productId !== PRODUCT_ID || g.app.version !== FW_NEW.num) throw new Error('plik jest uszkodzony');
+      image = buf;
+    } catch (e) { info.innerHTML = `<span class="bad">Nie udało się wczytać firmware: ${errText(e)}</span>`; return; }
+    await upload();
+  });
+  const upload = async () => {
+    if (!image || uploading) return;
     if (state.recorder.active) { alert('Zatrzymaj nagrywanie przed aktualizacją.'); return; }
-    btn.disabled = true;
+    uploading = true;
+    btn.disabled = $('.b-fwnew', el).disabled = true;
+    info.textContent = 'Przesyłam…';
     const before = d.info.fw;
     try {
       try { await d.stopStream(); } catch { /* ignore */ }
       const t0 = performance.now();
-      await d.otaUpload(image, { onProgress: (p) => { bar.style.width = `${(p * 100).toFixed(1)}%`; } });
+      await d.otaUpload(image, { onProgress: (p) => { bar.style.width = `${(p * 100).toFixed(1)}%`; info.textContent = p < 1 ? `Przesyłam… ${Math.floor(p * 100)}%` : 'Czujnik sprawdza plik…'; } });
       log(`OTA: przesłano ${(image.byteLength / 1024).toFixed(0)} KiB w ${((performance.now() - t0) / 1000).toFixed(1)} s; urządzenie zweryfikowało obraz i restartuje się.`);
       info.textContent = 'Obraz zaakceptowany. Czekam na restart i ponowne połączenie…';
       const ok = await new Promise((resolve) => {
@@ -292,10 +317,12 @@ function setupOta(el, d) {
       info.innerHTML = `<span class="bad">OTA przerwane/odrzucone: ${errText(e)}. Działający firmware pozostaje bez zmian.</span>`;
       log(`OTA error: ${errText(e)}`);
     } finally {
-      btn.disabled = false;
+      uploading = false;
+      btn.disabled = $('.b-fwnew', el).disabled = false;
       renderDevices();
     }
-  });
+  };
+  btn.addEventListener('click', upload);
 }
 
 // ---------------------------------------------------------------- data path
@@ -574,12 +601,15 @@ function processSession(session) {
     const bp = new BootProcessor(d.cal ?? null);
     const n = d.seq.length;
     const roll = new Float32Array(n), pitch = new Float32Array(n), g = new Float32Array(n), yaw = new Float32Array(n);
+    const gx = new Float32Array(n), gy = new Float32Array(n), gm = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const s = rawToUnits(d.raw.subarray(i * 6, i * 6 + 6));
       const o = bp.push(d.t[i], s.acc, s.gyr);
       roll[i] = o.roll; pitch[i] = o.pitch; g[i] = o.g; yaw[i] = o.yawRate;
+      if (d.cal) { gx[i] = o.gyrB[0]; gy[i] = o.gyrB[1]; }   // walking needs to know the axes of the boot
+      gm[i] = Math.hypot(o.gyrB[0], o.gyrB[1], o.gyrB[2]);
     }
-    return { roll, pitch, g, yaw };
+    return { roll, pitch, g, yaw, gx, gy, gm };
   });
   const track = analyzeTrack(session.gps);
   // runs with a track: angles to the snow instead of to the vertical (the CSV keeps the live ones)
@@ -591,11 +621,12 @@ function processSession(session) {
     const sk = sideKey(d.side) ?? (i === 0 ? 'left' : 'right');
     boots[sk] = { t: Array.from(d.t), roll: Array.from(processed[i].roll), g: Array.from(processed[i].g) };
   });
-  const analysis = analyzeSession(boots, { exclude: track?.segs.filter((x) => x.kind === 'lift') ?? [] });
+  const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: processed[i].gx, gy: processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);
+  const analysis = analyzeSession(boots, { exclude: [...(track?.segs.filter((x) => x.kind === 'lift') ?? []), ...act.segs.filter((x) => x.kind === 'walk')] });
   const sidecut = session.sidecut ?? readSidecut();
   const radii = turnRadii(analysis.turns ?? [], session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), track, sidecut);
   const flex = session.devices.map((d, i) => (processed[i].flex ? flexInTurns(analysis.turns ?? [], d.t, processed[i].flex) : null));
-  return { processed, analysis, track, radii, sidecut, snow, flex };
+  return { processed, analysis, track, radii, sidecut, snow, flex, act };
 }
 function processAndSummarise(session) {
   const { analysis, track } = processSession(session);
@@ -649,7 +680,7 @@ const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d).replace(/^-(0(\.0+)
 const openSession = async (id) => showSession(await sessionsDb.get(id));
 /** A stored session, or the made-up example, which is not in the database. */
 function showSession(s) {
-  const { processed, analysis, track, radii, sidecut, snow, flex } = processSession(s);
+  const { processed, analysis, track, radii, sidecut, snow, flex, act } = processSession(s);
   const det = $('#sessionDetail');
   $('#sessionList').hidden = true;
   det.hidden = false;
@@ -694,6 +725,7 @@ function showSession(s) {
     ${m?.turnCount ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
     <h2>Technika, wskaźniki próbne</h2><div class="group metrics">${table(true)}</div>
     <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. ${snow ? 'W zjazdach kąty są liczone względem śniegu, poza nimi względem pionu. Ugięcie buta to pochylenie cholewki w przód względem postawy z kalibracji: kąt, a nie siła nacisku.' : 'Kąty są szacowane względem pionu.'} Nacisk na narty i balans ciała nie są mierzone.${radii.n ? ' Kształt trasy między punktami GPS jest odtworzony z obrotu butów. Promień skrętu wynika z prędkości telefonu i obrotu butów. Promień cięcia to taki, jaki narta zatoczyłaby przy tym kącie bez ześlizgu, więc duża różnica może oznaczać ześlizg.' : ''}</p>` : ''}
+    ${activityHtml(act, track)}
     <h2>Nagranie</h2><div class="group metrics">
       <div class="metric"><span class="k">Czas</span><span class="v">${duration(s.durationS)}</span></div>
       ${s.devices.map((d) => `<div class="metric"><span class="k">${['Czujnik', 'Czujnik lewy', 'Czujnik prawy'][d.side] ?? 'Czujnik'}<span class="exp">dryf zegara ${fmt(d.clock.driftPpm, 0)} ppm</span></span><span class="v">${d.seq.length.toLocaleString('pl-PL')} próbek<span class="exp ${d.missing ? 'bad' : ''}">${d.missing ? `braki: ${d.missing}` : 'bez braków'}</span></span></div>`).join('')}
@@ -714,6 +746,12 @@ function showSession(s) {
   drawSessionChart($('#sessChart'), { t, series, unit: '°', markers: (analysis.turns ?? []).map((x) => ({ t0: x.tStart, t1: x.tEnd })) });
 }
 
+function activityHtml({ total }, track) {
+  const rows = [['ski', 'Zjazdy'], ['lift', 'Wyciąg'], ['walk', 'Chodzenie'], ['rest', track ? 'Postój' : 'Postój lub spokojny wyciąg'], ['other', 'Inny ruch']].filter(([k]) => total[k] >= 1);
+  if (!rows.some(([k]) => k !== 'other')) return '';
+  return `<h2>Przebieg, wskaźnik próbny</h2><div class="group metrics">${rows.map(([k, label]) => `<div class="metric"><span class="k">${label}</span><span class="v">${duration(total[k])}</span></div>`).join('')}</div>
+    <p class="fine">Chodzenie jest rozpoznawane po rytmie kroków, a zjazdy i wyciąg po GPS. Skręty wykryte w czasie chodzenia i na wyciągu nie są liczone.</p>`;
+}
 const speedHtml = (track, r = track.runs) => `<div class="stats second">
       <div><span class="v">${kmh(track.maxSpeed)}<small> km/h</small></span><span class="k">maks. prędkość</span></div>
       ${r.length ? `<div><span class="v">${metres(track.dist)}</span><span class="k">długość</span></div>
@@ -896,7 +934,7 @@ $('#btnCalStart').addEventListener('click', async () => {
   btn.disabled = true;
   calRes = new Map(devs.map((d) => [d.id, {}]));
   try {
-    for (const d of devs) { if (!d.streaming) await d.startStream(0); }
+    for (const d of devs) { if (!d.streaming || isStill(d)) await d.startStream(0); }
     for (let si = 0; si < CAL_STEPS.length; si++) {
       const step = CAL_STEPS[si];
       if (step.needs2 && devs.length < 2) continue;
@@ -1054,7 +1092,7 @@ if (native?.update) {
   check(false);
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
-const APP_BUILD = '2026-12-27a';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-27b';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

@@ -1,12 +1,17 @@
 {
- "id": "2026-12-27a-c519005",
- "note": "Oszczędzanie baterii: czujniki przestają mierzyć, gdy aplikacja jest w tle i nic nie nagrywasz.",
+ "id": "2026-12-27b-6186586",
+ "note": "Aktualizacja czujnika przez Bluetooth (0.1.6, próbna): czujnik śpi, gdy leży, i budzi się od ruchu. Przejazdy: chodzenie, wyciąg i postój.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
   "Share"
  ],
  "files": [
+  {
+   "path": "algorithms/activity.js",
+   "size": 4632,
+   "sha256": "3faa7e9a01b3957928ec24b735ed03c27eaa1aa4bdb5c86d67c8f373b990ac99"
+  },
   {
    "path": "algorithms/ahrs.js",
    "size": 3741,
@@ -63,14 +68,19 @@
    "sha256": "a08f42d94134b8c4846023da74a17dbae6bc8273b9c92a5d6bdfffca80cd276f"
   },
   {
+   "path": "fw/edgemaster-0.1.6.gbl",
+   "size": 277364,
+   "sha256": "93ce700c655726e1bc1d09fb4229c6fac1defa66f0af51b45cbf0dc2a91f4b0d"
+  },
+  {
    "path": "index.html",
-   "size": 8815,
-   "sha256": "9c7ff266b9783e83df1dbcc6fd3c29753b33dc9687d2d59a6e42d343353fec2d"
+   "size": 8928,
+   "sha256": "127c2f33264ed82cbae885d3583131658a0628c6ced8f74a3b68719f4a71a2b3"
   },
   {
    "path": "js/app.js",
-   "size": 58595,
-   "sha256": "c9d996a8225620f40be7a72c13b97694174466c1f524a540109058ac995660f4"
+   "size": 61849,
+   "sha256": "11b4902e64957ba60ce86e68d5becef1df7c1133eba21a7fe8255b087ea70b83"
   },
   {
    "path": "js/boot3d.js",
@@ -124,13 +134,13 @@
   },
   {
    "path": "protocol/protocol.js",
-   "size": 6345,
-   "sha256": "2b36affa9455b4747224a7527b53acb36ef1a11933e38eaf114c00de122377b8"
+   "size": 6356,
+   "sha256": "7d78618b78e7cf1e2cc72e67d3f7e8d4a6a31c7e2f0beef55c20d672d3b6e494"
   },
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "ded762ab388a1131dd9de2584bda35f08855215ba268b36315a05b3afced927d"
+   "sha256": "831da75c1dd47fbe4a35f4419ed5771f3b2ec8516c16472ef25c9819a31f7188"
   }
  ]
 }
