@@ -6,20 +6,12 @@
 // The track is laid on the terrain: the height of the phone is not used. True scale in all axes.
 import { mat4 } from './boot3d.js';
 import { EDGE_STEPS, LIFT } from './map.js';
+import { HEIGHTS, PISTES, TOPO, fetchTile } from './tiles.js';
 import { TILE, areaOf, fromLocal, toLatLon, toLocal, toPx } from '../algorithms/maptiles.js';
 
 const RAD = Math.PI / 180;
-const HEIGHTS = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-const TOPO = (z, x, y) => `https://${'abc'[(x + y) % 3]}.tile.opentopomap.org/${z}/${x}/${y}.png`;
-const PISTES = (z, x, y) => `https://tiles.opensnowmap.org/pistes/${z}/${x}/${y}.png`;
 const CREDIT = 'Mapa: © OpenStreetMap, SRTM, <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA), <a href="https://www.opensnowmap.org" target="_blank" rel="noopener">OpenSnowMap</a>. Wysokości: Mapzen, AWS Terrain Tiles.';
 
-/** Decoded picture; older iPhones know createImageBitmap without the options, or not at all. */
-async function picture(blob) {
-  try { return await createImageBitmap(blob, { colorSpaceConversion: 'none' }); } catch { /* below */ }
-  const img = new Image(), url = URL.createObjectURL(blob);
-  try { img.src = url; await img.decode(); return img; } finally { URL.revokeObjectURL(url); }
-}
 /** Loads all tiles of an area; draw(image, x, y) in pixels of the area. @returns share that worked */
 async function tiles(url, a, draw, signal, step) {
   const list = [];
@@ -29,9 +21,7 @@ async function tiles(url, a, draw, signal, step) {
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let q; (q = list.shift());) {
       try {
-        const res = await fetch(url(a.z, ...q), { signal, referrerPolicy: 'strict-origin-when-cross-origin' });
-        if (!res.ok) throw new Error(res.status);
-        const img = await picture(await res.blob());
+        const img = await fetchTile(url(a.z, ...q), signal);
         draw(img, q[0] * TILE - a.l, q[1] * TILE - a.t);
         img.close?.();
         good++;
@@ -131,10 +121,12 @@ class Terrain {
     };
     const S = Array.from({ length: N }, (_, i) => i);
     wall(S, 1.08); wall(S.map((i) => (N - 1) * N + i), 0.94); wall(S.map((i) => i * N), 1.02); wall(S.map((i) => i * N + N - 1), 0.88);
+    for (const b of [this.vb, this.ib]) if (b) gl.deleteBuffer(b);
+    if (this.map) gl.deleteTexture(this.map);
     this.vb = this.buffer(new Float32Array(v));
     this.ib = this.buffer(new Uint16Array(idx), gl.ELEMENT_ARRAY_BUFFER);
     this.count = idx.length;
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.bindTexture(gl.TEXTURE_2D, this.map = gl.createTexture());
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
     const mip = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
     if (mip) gl.generateMipmap(gl.TEXTURE_2D);
@@ -197,17 +189,18 @@ class Terrain {
  * Opens the map over the whole screen.
  * @param {object} o  track: analyzeTrack(), pts: estimatePath(), kinds, edges: per point, from/to: part to show,
  *   title, read(i): text for a point, onSeek(i), onPlay(): start/stop the replay,
- *   onRate(): next speed of the replay, returns its label, onClose(), onRetry()
- * @returns {{show:(i:number|null)=>void, playing:(on:boolean)=>void, close:()=>void}}
+ *   onRate(): next speed of the replay, returns its label, onClose(), onRetry(),
+ *   live: the recording is still running: no replay, the track grows through update()
+ * @returns {{show:(i:number|null)=>void, playing:(on:boolean)=>void, update:(o:object)=>void, close:()=>void}}
  */
-export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rate, onSeek, onPlay, onRate, onClose, onRetry }) {
+export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rate, onSeek, onPlay, onRate, onClose, onRetry, live = false }) {
   const box = document.createElement('div');
   box.className = 'm3';
   box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', `Mapa 3D, ${title}`);
   box.innerHTML = `<canvas></canvas><i class="spot" hidden></i>
     <div class="m3-top"><button class="m3-btn m3-close">Zamknij</button><button class="m3-btn m3-north" aria-label="Ustaw północ u góry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 7 12h10Z" fill="#c2372e"/><path d="M12 22 7 12h10Z" fill="#a9b7c3"/></svg></button></div>
     <div class="m3-msg" role="status"><b>Pobieram mapę</b><div class="progress"><div class="bar"></div></div></div>
-    <div class="m3-low"><div class="m3-row"><button class="rp-play m3-play" aria-label="Odtwórz"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M7 4v16l13-8Z"/><path class="s" d="M6 4h4.500v16H6ZM13.500 4H18v16h-4.500Z"/></svg></button><div class="m3-info"><b></b><span></span></div><button class="m3-btn m3-rate" aria-label="Tempo"></button></div>
+    <div class="m3-low"><div class="m3-row">${live ? '' : `<button class="rp-play m3-play" aria-label="Odtwórz"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M7 4v16l13-8Z"/><path class="s" d="M6 4h4.500v16H6ZM13.500 4H18v16h-4.500Z"/></svg></button>`}<div class="m3-info"><b></b><span></span></div>${live ? '' : '<button class="m3-btn m3-rate" aria-label="Tempo"></button>'}</div>
     <input type="range" class="rp-pos" min="${from}" max="${to}" step="1" aria-label="Miejsce na trasie"><p class="m3-credit">${CREDIT}</p></div>`;
   document.body.append(box);
   document.documentElement.classList.add('m3-open');
@@ -215,7 +208,7 @@ export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rat
   $('.m3-info b').textContent = title;
   const ctl = new AbortController();
   let gl = null, vp = null, ground = null, cur = null, dirty = true, alive = true, raf = 0;
-  const part = pts.slice(from, to + 1), top = part[0], end = part[part.length - 1];
+  let loading = false, tried = 0;
   const cam = { x: 0, y: 0, z: 0, az: 0, tilt: 34 * RAD, dist: 1000 }, limits = { min: 80, max: 20000, x: [0, 0], y: [0, 0] };
 
   const close = () => {
@@ -230,9 +223,11 @@ export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rat
   addEventListener('keydown', key);
   $('.m3-close').addEventListener('click', close);
   $('.m3-north').addEventListener('click', () => { cam.az = 0; dirty = true; });
-  $('.m3-play').addEventListener('click', onPlay);
-  $('.m3-rate').textContent = rate;
-  $('.m3-rate').addEventListener('click', () => { $('.m3-rate').textContent = onRate(); });
+  if (!live) {
+    $('.m3-play').addEventListener('click', onPlay);
+    $('.m3-rate').textContent = rate;
+    $('.m3-rate').addEventListener('click', () => { $('.m3-rate').textContent = onRate(); });
+  }
   pos.addEventListener('input', () => onSeek(Number(pos.value)));
 
   // camera: circles around a point on the ground; az = direction of view, 0 = to the north
@@ -296,8 +291,25 @@ export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rat
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.0012); dirty = true; }, { passive: false });
 
-  const load = async () => {
-    const o = track.origin, area = areaOf(o, part.filter((p) => p.ok)), W = area.r - area.l, H = area.d - area.t, bar = $('.bar');
+  // pieces of at least 3 m; colours as in the flat map
+  const setLine = () => {
+    const rgb = EDGE_STEPS.map((s) => hex(s.color)), grey = hex(LIFT), parts = [];
+    for (let i = from + 1, j = from; i <= to; i++) {
+      if (!pts[i].ok || !pts[j].ok) { j = i; continue; }
+      if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < 3 && i < to) continue;
+      const lift = kinds[i] !== 'run', e = edges[i] ?? 0;
+      parts.push([at(j), at(i), lift ? grey : rgb[EDGE_STEPS.reduce((k, s, n) => (e >= s.from ? n : k), 0)], lift]);
+      j = i;
+    }
+    gl.setLine(parts);
+    dirty = true;
+  };
+  /** more = the track of a running recording has reached the edge of the loaded map */
+  const load = async (more = false) => {
+    const o = track.origin, part = pts.slice(from, to + 1), top = part[0], end = part[part.length - 1], good = part.filter((p) => p.ok);
+    // room for the next minutes of a running recording
+    if (live) for (const [x, y] of [[-600, -600], [600, 600]]) good.push({ x: end.x + x, y: end.y + y });
+    const area = areaOf(o, good), W = area.r - area.l, H = area.d - area.t, bar = $('.bar');
     let done = 0;
     const step = (k) => { done += k / 3; bar.style.width = `${Math.min(100, done * 100).toFixed(0)}%`; };
     const g = canvas2d(W, H), over = canvas2d(W, H);
@@ -309,24 +321,16 @@ export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rat
     if (!alive) return;
     if (map < 0.7) drawContours(g, height);
     g.drawImage(over.canvas, 0, 0);
+    if (!more) gl = new Terrain(canvas);
     ground = (x, y) => { const [px, py] = toPx(...fromLocal(o, x, y), area.z); return height((px - area.l) / W, (py - area.t) / H); };
-    gl = new Terrain(canvas);
     let low = Infinity;
     const pos3 = (u, v) => { const h = height(u, v); low = Math.min(low, h); return [...toLocal(o, ...toLatLon(area.l + u * W, area.t + v * H, area.z)), h]; };
     for (let u = 0; u <= 1; u += 0.02) for (let v = 0; v <= 1; v += 0.02) pos3(u, v);
     const a = pos3(0, 1), b = pos3(1, 0), size = Math.hypot(b[0] - a[0], b[1] - a[1]);
     gl.setLand(pos3, low - size * 0.04, g.canvas);
     limits.x = [a[0], b[0]]; limits.y = [a[1], b[1]]; limits.max = size * 2.2;
-    // pieces of at least 3 m; colours as in the flat map
-    const rgb = EDGE_STEPS.map((s) => hex(s.color)), grey = hex(LIFT), parts = [];
-    for (let i = from + 1, j = from; i <= to; i++) {
-      if (!pts[i].ok || !pts[j].ok) { j = i; continue; }
-      if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < 3 && i < to) continue;
-      const lift = kinds[i] !== 'run', e = edges[i] ?? 0;
-      parts.push([at(j), at(i), lift ? grey : rgb[EDGE_STEPS.reduce((k, s, n) => (e >= s.from ? n : k), 0)], lift]);
-      j = i;
-    }
-    gl.setLine(parts);
+    setLine();
+    if (more) return;                              // the view stays as it is
     // first look: up the slope, everything in the picture
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const p of part) if (p.ok) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
@@ -339,6 +343,13 @@ export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rat
     if (map < 0.7) { $('.m3-credit').textContent = 'Mapa topograficzna jest teraz niedostępna, poziomice co 20 m narysowała aplikacja. Wysokości: Mapzen, AWS Terrain Tiles.'; }
     frame();
   };
+  /** The map servers are asked again only near the edge, and after a failure not before half a minute. */
+  const extend = async () => {
+    const p = pts[to], m = 120;
+    if (loading || !ground || Date.now() - tried < 30000 || (p.x > limits.x[0] + m && p.x < limits.x[1] - m && p.y > limits.y[0] + m && p.y < limits.y[1] - m)) return;
+    loading = true; tried = Date.now();
+    try { await load(true); tried -= 20000; } catch { /* the old map stays */ } finally { loading = false; }
+  };
   load().catch((e) => {
     if (!alive) return;
     msg.innerHTML = '<b>Nie udało się pobrać mapy</b><p></p><button class="btn">Spróbuj ponownie</button>';
@@ -348,6 +359,16 @@ export function openMap3d({ track, pts, kinds, edges, from, to, title, read, rat
   return {
     close,
     show(i) { cur = i === null ? null : Math.min(to, Math.max(from, i)); if (cur !== null) { pos.value = cur; pos.style.setProperty('--at', `${((100 * (cur - from)) / (to - from || 1)).toFixed(2)}%`); info(); } if (ground && vp) place(); },
-    playing(on) { $('.m3-play').classList.toggle('on', on); $('.m3-play').setAttribute('aria-label', on ? 'Zatrzymaj' : 'Odtwórz'); },
+    update(o) {
+      const n = to, follow = cur === to;
+      ({ track, pts, kinds, edges, to } = o);
+      pos.max = to;
+      if (!ground || !gl) return;
+      const q = follow && vp ? project(at(to)) : null, W = canvas.clientWidth, H = canvas.clientHeight;
+      if (follow && vp && (!q || q[0] < W * 0.12 || q[0] > W * 0.88 || q[1] < H * 0.2 || q[1] > H * 0.88)) { cam.x = pts[to].x; cam.y = pts[to].y; dirty = true; }   // keeps the skier in sight
+      if (to !== n) setLine();
+      extend();
+    },
+    playing(on) { if (live) return; $('.m3-play').classList.toggle('on', on); $('.m3-play').setAttribute('aria-label', on ? 'Zatrzymaj' : 'Odtwórz'); },
   };
 }

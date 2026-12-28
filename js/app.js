@@ -2,7 +2,8 @@
 import { EdgeMasterDevice, errText } from './device.js';
 import { SimDevice, simGps } from './sim.js';
 import { GpsLogger, gpsSource } from './gps.js';
-import { drawTrack, EDGE_STEPS, LIFT } from './map.js';
+import { TrackMap, EDGE_STEPS, LIFT } from './map.js';
+import { BASES } from './tiles.js';
 import { openMap3d } from './map3d.js';
 import { EXERCISES, LiveCoach, Voice, results, sections, settings } from './coach.js';
 import { COACH, makeSection } from '../algorithms/coach.js';
@@ -28,6 +29,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const sideKey = (s) => (s === SIDE.LEFT ? 'left' : s === SIDE.RIGHT ? 'right' : null);
 
+function newCount(from) { return { from, until: 0, left: 0, right: 0, g: 0, turns: [], yaw: { left: { t: [], yaw: [] }, right: { t: [], yaw: [] } }, at: 0 }; }
 const state = {
   devices: [],                 // EdgeMasterDevice | SimDevice
   proc: new Map(),             // device.id -> BootProcessor
@@ -36,7 +38,7 @@ const state = {
   recorder: new Recorder(),
   recStart: 0,
   capture: null,               // calibration capture {until, data: Map(id -> samples[])}
-  count: { from: Infinity, until: 0, left: 0, right: 0, g: 0 },   // turns of the current recording; from = Infinity: not counting
+  count: newCount(Infinity),   // turns of the current recording; from = Infinity: not counting
   paused: new Set(),           // sensors told to stop measuring while the app is not on screen
   bg: null,                    // reception while the app is hidden {since, n, last, maxGap}
 };
@@ -63,13 +65,14 @@ function banner(text, seconds = 0) {
 
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
-  const main = { cal: 'dev', coach: 'live' }[name] ?? name;   // pages opened from a tab
+  const main = { cal: 'dev', coach: 'live', map: 'live' }[name] ?? name;   // pages opened from a tab
   $$('.tabbar button').forEach((x) => x.classList.toggle('on', x.dataset.tab === main));
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
   replay?.toggle(false);
   if (name === 'sessions') renderSessions();
   if (name === 'cal') renderCalStatus();
   if (name === 'coach') renderCoach();
+  if (name === 'map') openLiveMap(); else closeLiveMap();
   window.scrollTo(0, 0);
 }
 $$('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
@@ -347,7 +350,8 @@ function onPacket(dev, pkt) {
   if (pkt.type !== 1) return;
   const sk = sideKey(dev.side) ?? (state.devices.indexOf(dev) === 0 ? 'left' : 'right');
   const lv = state.live.get(dev.id);
-  let out = null;
+  let out = null, yaw = 0, yawN = 0;
+  const path = state.recorder.active ? state.count.yaw[sk] : null;
   for (let i = 0; i < pkt.n; i++) {
     const s = rawToUnits(pkt.raw.subarray(i * 6, i * 6 + 6));
     const t = tHost0 + i * period;
@@ -356,6 +360,8 @@ function onPacket(dev, pkt) {
       chartAcc.push(t, out.accB);
       chartGyr.push(t, out.gyrB);
     }
+    yaw += out.yawRate; yawN++;
+    if (path && (yawN === 5 || i === pkt.n - 1)) { path.t.push(t); path.yaw.push(yaw / yawN); yaw = yawN = 0; }   // shape of the path on the live map
     lv.t.push(t); lv.roll.push(out.roll); s.acc.forEach((x, k) => lv.acc[k].push(x));
     if (state.capture && performance.now() < state.capture.until) {
       const arr = state.capture.data.get(dev.id);
@@ -363,6 +369,7 @@ function onPacket(dev, pkt) {
     }
   }
   live?.tick(hostNow());
+  if (state.bg && state.recorder.active && hostNow() - state.count.at > 20000) countTurns(recentBoots());   // locked screen: nothing is drawn, but turns go on
   while (lv.t.length && lv.t[0] < lv.t[lv.t.length - 1] - 60000) { lv.t.shift(); lv.roll.shift(); lv.acc.forEach((a) => a.shift()); }
   if (out) {
     view.set(sk, out.q);
@@ -399,14 +406,33 @@ async function onReconnected(dev) {
   } catch (e) { log(`${dev.name}: ${errText(e)}`); }
 }
 
-// live metrics every 2 s
-setInterval(() => {
+/** The buffers hold the last 60 s only, so finished turns are added up as they appear. */
+function countTurns(boots) {
+  const c = state.count;
+  c.at = hostNow();
+  const res = analyzeSession(boots);
+  if (!res.ok) return false;
+  for (const x of res.turns) {
+    if (x.tEnd <= c.until + 200 || x.tStart < c.from) continue;
+    c.until = x.tEnd;
+    c[x.dir]++;
+    c.g = Math.max(c.g, x.peakG);
+    c.turns.push({ tStart: x.tStart, tEnd: x.tEnd, maxEdgeL: x.maxEdgeL, maxEdgeR: x.maxEdgeR });
+  }
+  return true;
+}
+function recentBoots() {
   const boots = {};
   for (const d of state.devices) {
     const sk = sideKey(d.side) ?? (state.devices.indexOf(d) === 0 ? 'left' : 'right');
     const lv = state.live.get(d.id);
     if (lv && lv.t.length > 200) boots[sk] = lv;
   }
+  return boots;
+}
+// live metrics every 2 s
+setInterval(() => {
+  const boots = recentBoots();
   if (state.recorder.active) {
     let n = 0, miss = 0;
     for (const r of state.recorder.recs.values()) {
@@ -422,16 +448,8 @@ setInterval(() => {
     el.hidden = !on;
     if (on) el.style.setProperty('--at', `${(100 * gauge(boots[sk].roll.reduce((m, x) => Math.max(m, Math.abs(x)), 0))).toFixed(1)}%`);
   }
-  const res = analyzeSession(boots);
-  if (!res.ok) return;
-  // the buffers hold the last 60 s only, so finished turns are added up as they appear
+  if (!countTurns(boots)) return;
   const c = state.count;
-  for (const x of res.turns) {
-    if (x.tEnd <= c.until + 200 || x.tStart < c.from) continue;
-    c.until = x.tEnd;
-    c[x.dir]++;
-    c.g = Math.max(c.g, x.peakG);
-  }
   $('#stTurns').textContent = c.left + c.right;
   $('#stLR').textContent = `${c.left} / ${c.right}`;
   $('#stG').textContent = c.g ? c.g.toFixed(1) : '–';
@@ -572,6 +590,7 @@ function showRecording(on) {
   const b = $('#btnRecord');
   clearInterval(recTimer);
   if (on) startGps(); else gps.stop();
+  $('#btnLiveMap').hidden = !on;
   renderSpeed();
   b.classList.toggle('recording', on);
   document.body.classList.toggle('is-recording', on);   // red dot on the tab bar
@@ -632,7 +651,7 @@ $('#btnRecord').addEventListener('click', async () => {
       const devs = state.devices.filter((d) => d.state === 'connected');
       await state.recorder.start(devs, { odr: 0 });
       state.recStart = hostNow();
-      state.count = { from: state.recStart, until: 0, left: 0, right: 0, g: 0 };
+      state.count = newCount(state.recStart);
       showRecording(true);
       startCoach();
       log(`Nagrywanie: ${devs.length} czujnik(i), logowanie do flash włączone`);
@@ -832,16 +851,24 @@ const speedHtml = (track, r = track.runs) => `<div class="stats second">
       ${r.length ? `<div><span class="v">${metres(track.dist)}</span><span class="k">długość</span></div>
       <div><span class="v">${metres(track.drop)}</span><span class="k">w pionie</span></div>` : ''}
     </div>`;
+const runItems = (r) => r.map((x, i) => `<button class="run-item" aria-pressed="false" data-run="${i}"><span>Zjazd ${i + 1}<span class="exp">${duration((x.t1 - x.t0) / 1000)}, średnie nachylenie ${fmt(x.slopeDeg)}°</span></span><span class="v">${kmh(x.maxSpeed)} km/h<span class="exp">${plain(metres(x.dist))}, ${plain(metres(x.drop))} w pionie</span></span></button>`).join('');
 function trackHtml(track, s) {
-  const sim = s.simulated || s.devices.every((d) => d.name?.startsWith('SIM-')), r = track.runs;
+  const sim = s.simulated || (s.devices.length > 0 && s.devices.every((d) => d.name?.startsWith('SIM-'))), r = track.runs;
   return `<h2>Trasa${sim ? ' (symulacja)' : ''}</h2>
     <div class="group pad">
       <div class="map-key">${EDGE_STEPS.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join('')}${r.length && track.segs.length > r.length ? `<span><i style="background:${LIFT}"></i>wyciąg, postój</span>` : ''}</div>
-      <div class="plot"><canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas><i class="spot" id="mapSpot" hidden></i></div>
-      <div class="map-read" id="mapRead"></div>
+      <div class="mapbox" id="mapBox">
+        <div class="seg mapseg" role="group" aria-label="Tło mapy"${sim ? ' hidden' : ''}>${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}">${b.label}</button>`).join('')}</div>
+        <div class="plot"><canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas><i class="spot" id="mapSpot" hidden></i>
+          <button class="mapbtn full" id="mapFull" aria-label="Mapa na cały ekran"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><path class="c" d="M5 5l14 14M19 5 5 19"/></svg></button>
+          <button class="mapbtn fit" id="mapFit" aria-label="Pokaż całą trasę"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+          <div class="mapzoom"><button class="mapbtn" id="mapIn" aria-label="Powiększ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="mapbtn" id="mapOut" aria-label="Pomniejsz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></div>
+        </div>
+        <div class="map-foot"><div class="map-read" id="mapRead"></div><p class="m3-credit" id="mapCredit"></p></div>
+      </div>
     </div>
     ${sim ? '' : `<div class="group"><button class="line-btn" id="btnMap3d"><span>Mapa topograficzna 3D<span class="exp">wymaga internetu, serwery map widzą, jaki obszar oglądasz</span></span></button>${r.length ? '<button class="line-btn" id="btnPick"><span>Dodaj odcinek do nauki<span class="exp">tam odezwie się trener głosowy</span></span></button>' : ''}</div><div class="group pad" id="picker" hidden></div>`}
-    ${r.length ? `<div class="group" id="runList">${r.map((x, i) => `<button class="run-item" aria-pressed="false" data-run="${i}"><span>Zjazd ${i + 1}<span class="exp">${duration((x.t1 - x.t0) / 1000)}, średnie nachylenie ${fmt(x.slopeDeg)}°</span></span><span class="v">${kmh(x.maxSpeed)} km/h<span class="exp">${plain(metres(x.dist))}, ${plain(metres(x.drop))} w pionie</span></span></button>`).join('')}</div>`
+    ${r.length ? `<div class="group" id="runList">${runItems(r)}</div>`
     : '<p class="fine">Nie rozpoznano zjazdu: do tego potrzeba co najmniej 15 s jazdy i 12 m różnicy wysokości.</p>'}`;
 }
 const replayHtml = (sim) => `<h2>Powtórka${sim ? ' (symulacja)' : ''}</h2>
@@ -861,7 +888,7 @@ function setupReplay(s, processed, analysis, track) {
   const boots = s.devices.map((d, i) => ({ side: sideKey(d.side) ?? (i === 0 ? 'left' : 'right'), t: d.t, roll: processed[i].roll, pitch: processed[i].pitch, yaw: processed[i].yaw })).filter((b) => b.t.length > 1);
   const path = track ? estimatePath(track, boots) : null;
   const seek = (t) => replay?.seek(t);
-  const map = track ? setupMap(track, path, analysis, seek) : null;
+  const map = track ? setupMap($('#sessionDetail'), track, path, analysis.turns ?? [], seek) : null;
   if (!boots.length) return;
   const pos = $('#rpPos'), play = $('#rpPlay'), head = $('#playhead'), plot = head.parentElement;
   const c0 = s.devices.reduce((a, d) => (d.t.length > a.length ? d.t : a), []), from = c0[0], span = c0[c0.length - 1] - from || 1;
@@ -893,45 +920,77 @@ function setupReplay(s, processed, analysis, track) {
   plot.addEventListener('pointerdown', touch);
   plot.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || e.buttons) touch(e); });
 }
-/** Map of the estimated path; a touch moves the replay there, a tap on a run shows only that run. */
-function setupMap(track, pts, analysis, seek) {
-  const c = $('#trackMap'), read = $('#mapRead'), spot = $('#mapSpot'), { segs, runs } = track, turns = analysis.turns ?? [];
+/**
+ * Map of the estimated path; a touch moves the replay there, a tap on a run shows only that run.
+ * seek = null: map of the running recording. It gets new data through update(), marks the last
+ * position and shows a touched place for a few seconds.
+ */
+function setupMap(root, track, pts, turns, seek) {
+  const $ = (s) => root.querySelector(s), $$ = (s) => [...root.querySelectorAll(s)], following = !seek;
+  const c = $('#trackMap'), read = $('#mapRead'), spot = $('#mapSpot');
+  let segs, runs, kinds, edges, held = null, heldAt = 0;
   const idx = (t) => Math.min(pts.length - 1, Math.max(0, Math.round((t - pts[0].t) / 100)));
-  const kinds = pts.map(() => 'rest');
-  for (const x of segs) kinds.fill(x.kind, idx(x.t0), idx(x.t1) + 1);
-  if (!runs.length) kinds.fill('run');      // short recordings: still show the angles
-  let k = 0;
-  const edges = pts.map((p) => {
-    while (k < turns.length && turns[k].tEnd < p.t) k++;
-    const x = turns[k];
-    return x && x.tStart <= p.t ? Math.max(x.maxEdgeL ?? 0, x.maxEdgeR ?? 0) : null;
-  });
-  let sel = null, plan = null, m3 = null, pick = null;
+  const derive = () => {
+    ({ segs, runs } = track);
+    kinds = pts.map(() => 'rest');
+    for (const x of segs) kinds.fill(x.kind, idx(x.t0), idx(x.t1) + 1);
+    if (!runs.length) kinds.fill('run');      // short recordings: still show the angles
+    let k = 0;
+    edges = pts.map((p) => {
+      while (k < turns.length && turns[k].tEnd < p.t) k++;
+      const x = turns[k];
+      return x && x.tStart <= p.t ? Math.max(x.maxEdgeL ?? 0, x.maxEdgeR ?? 0) : null;
+    });
+  };
+  derive();
+  if (following) seek = (t) => { held = t; heldAt = Date.now(); show(idx(t)); };
+  const last = () => (held !== null && Date.now() - heldAt < 8000 ? idx(held) : pts.length - 1);
+  let sel = null, m3 = null, pick = null;
+  const seg = $('.mapseg'), box = $('#mapBox');
+  const map = new TrackMap(c, spot, { onTouch: (i) => { seek(pts[i].t); show(i); }, onTrouble: (bad) => credit(bad) });
+  const base = () => (seg.hidden ? 'none' : BASES[localStorage.getItem('em.base')] ? localStorage.getItem('em.base') : 'none');
+  const credit = (bad = false) => { $('#mapCredit').innerHTML = bad ? 'Nie mogę pobrać mapy. Sprawdź internet w telefonie, sama trasa działa bez niego.' : base() === 'none' ? (seg.hidden ? '' : 'Tło mapy wymaga internetu, a serwery map widzą, jaki obszar oglądasz.') : BASES[base()].credit; };
+  const setBase = () => { $$('.mapseg button').forEach((b) => b.classList.toggle('on', b.dataset.base === base())); map.setBase(base()); credit(); };
+  $$('.mapseg button').forEach((b) => b.addEventListener('click', () => { localStorage.setItem('em.base', b.dataset.base); setBase(); }));
+  const full = (on) => {
+    map.full = on;
+    box.classList.toggle('full', on);
+    document.documentElement.classList.toggle('m3-open', on);
+    $('#mapFull').setAttribute('aria-label', on ? 'Zamknij mapę' : 'Mapa na cały ekran');
+  };
+  $('#mapFull').addEventListener('click', () => full(!map.full));
+  $('#mapFit').addEventListener('click', () => map.fit());
+  $('#mapIn').addEventListener('click', () => map.zoom(1.6));
+  $('#mapOut').addEventListener('click', () => map.zoom(1 / 1.6));
+  setBase();
   const words = (i) => `${kmh(pts[i].v)} km/h${edges[i] === null ? '' : `, kąt w skręcie ${fmt(edges[i])}°`}`;
   const show = (i) => {
-    const p = i === null ? null : pts[i], xy = p && plan?.at(i);
+    const p = i === null ? null : pts[i];
     if (m3) m3.show(i);
-    spot.hidden = !xy;
-    if (xy) spot.style.transform = `translate(${xy[0].toFixed(1)}px, ${xy[1].toFixed(1)}px)`;
-    read.textContent = p ? words(i) : 'Dotknij trasy, żeby przejść do tego miejsca.';
+    map.show(p ? i : null);
+    if (replay?.playing && !following) map.follow();
+    read.textContent = p ? `${following && i === pts.length - 1 ? 'Teraz: ' : ''}${words(i)}` : 'Dotknij trasy, żeby przejść do tego miejsca.';
   };
-  const draw = () => { plan = drawTrack(c, pts, { kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }); };
-  const touch = (e) => { const r = c.getBoundingClientRect(), i = plan.near(e.clientX - r.left, e.clientY - r.top); if (i !== null) { seek(pts[i].t); show(i); } };
-  c.addEventListener('pointerdown', touch);
-  c.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || e.buttons) touch(e); });
-  const items = $$('#runList .run-item');
-  items.forEach((b, i) => b.addEventListener('click', () => {
+  const draw = (fit = true) => map.setTrack({ pts, origin: track.origin, kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }, fit);
+  const marks = () => $$('#runList .run-item').forEach((x, j) => x.setAttribute('aria-pressed', String(sel === runs[j])));
+  const choose = (i) => {
     sel = sel === runs[i] ? null : runs[i];
     closePicker();
-    items.forEach((x, j) => x.setAttribute('aria-pressed', String(sel === runs[j])));
+    marks();
     draw();
     if (sel) { seek(sel.t0); c.scrollIntoView({ block: 'nearest' }); }
-    else show(replay?.place()?.i ?? null);
-  }));
+    else show(following ? last() : replay?.place()?.i ?? null);
+  };
+  $('#runList')?.addEventListener('click', (e) => { const b = e.target.closest('.run-item'); if (b) choose(Number(b.dataset.run)); });
   const RATES = [1, 4, 16], label = () => `${replay?.rate === 0.25 ? '¼' : replay?.rate ?? 1}×`;
   const setRate = (r) => { if (replay) replay.rate = r; $$('#rpRate button').forEach((x) => x.classList.toggle('on', Number(x.dataset.rate) === r)); };
   const open3d = () => {
     const from = sel ? idx(sel.t0) : 0, to = sel ? idx(sel.t1) : pts.length - 1;
+    if (following) {
+      m3 = openMap3d({ live: true, track, pts, kinds, edges, from, to, title: sel ? `Zjazd ${runs.indexOf(sel) + 1}` : 'Trwa nagrywanie', read: words, onSeek: (i) => seek(pts[i].t), onClose: () => { m3 = null; }, onRetry: open3d });
+      show(sel ? from : last());
+      return;
+    }
     m3 = openMap3d({
       track, pts, kinds, edges, from, to, rate: label(),
       title: sel ? `Zjazd ${runs.indexOf(sel) + 1}` : 'Cały przejazd',
@@ -953,7 +1012,7 @@ function setupMap(track, pts, analysis, seek) {
   const closePicker = () => { if (!pick) return; pick = null; picker.hidden = true; picker.innerHTML = ''; };
   const points = (a, b) => { const o = []; for (let i = a; i <= b; i += 5) { const [lat, lon] = fromLocal(track.origin, pts[i].x, pts[i].y), k = track.pts.findIndex((q) => q.t >= pts[i].t); o.push({ lat, lon, alt: track.pts[k]?.h ?? null }); } return o; };
   $('#btnPick')?.addEventListener('click', () => {
-    if (!sel) items[runs.indexOf(runs.reduce((m, x) => (x.dist > m.dist ? x : m)))].click();
+    if (!sel) choose(runs.indexOf(runs.reduce((m, x) => (x.dist > m.dist ? x : m))));
     const a = idx(sel.t0), b = idx(sel.t1);
     pick = { a, b };
     picker.hidden = false;
@@ -970,23 +1029,79 @@ function setupMap(track, pts, analysis, seek) {
       const hole = pts.slice(pick.a, pick.b + 1).some((p) => !p.ok), bad = made.len < COACH.minLenM ? `Za krótki, potrzeba co najmniej ${COACH.minLenM} m.` : made.len > COACH.maxLenM ? 'Za długi, najwyżej 4 km.' : hole ? 'W tym miejscu brakuje GPS. Przesuń początek albo koniec.' : '';
       $('#pkText').textContent = `${fmt(made.len)} m${made.slope === null ? '' : `, średnio ${fmt(made.slope)}°`}. ${bad || (made.slope > 15 ? 'Dość stromo jak na ćwiczenia.' : '')}`;
       $('#pkSave').disabled = !!bad;
-      draw();
+      draw(false);
       if (moved) show(+moved.value);
     };
     for (const id of ['#pkA', '#pkB']) $(id).addEventListener('input', (e) => upd(e.target));
-    $('#pkNo').addEventListener('click', () => { closePicker(); draw(); });
+    $('#pkNo').addEventListener('click', () => { closePicker(); draw(false); });
     $('#pkSave').addEventListener('click', () => {
       const name = $('#pkName').value.trim() || `Odcinek ${sections.all().length + 1}`;
       try { sections.add({ ...made, name }); } catch (e) { banner(`Nie udało się zapisać odcinka: ${errText(e)}`, 8); return; }
-      closePicker(); draw(); renderCoachNote();
+      closePicker(); draw(false); renderCoachNote();
+      if (state.recorder.active) { if (live) live.coach.sections = sections.all(); else startCoach(); }
       banner(settings.get().on ? `Zapisano: ${name}.` : `Zapisano: ${name}. Trenera włączysz na karcie Jazda.`, 6);
     });
     upd(null);
     $('#trackMap').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
   draw();
-  show(null);
-  return { edges, kinds, show, playing: (on) => m3?.playing(on) };
+  show(following ? last() : null);
+  return {
+    edges, kinds, show, playing: (on) => m3?.playing(on), close: () => { m3?.close(); if (map.full) full(false); map.close(); },
+    busy: () => !!pick, open: () => map.full || !!m3,
+    update(newTrack, newPts, newTurns) {
+      const was = sel;
+      track = newTrack; pts = newPts; turns = newTurns;
+      derive();
+      if (was) sel = runs.find((x) => Math.abs(x.t0 - was.t0) < 15000) ?? null;
+      if ($('#runList')) $('#runList').innerHTML = runItems(runs);
+      marks();
+      if (m3) m3.update({ track, pts, kinds, edges, to: sel ? idx(sel.t1) : pts.length - 1 });
+      draw(!map.own);
+      const i = last();
+      if (!sel || (i >= idx(sel.t0) && i <= idx(sel.t1))) { show(i); map.follow(); } else if (!m3) show(null);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- map of the running recording
+let liveMap = null, liveTimer = null;
+function closeLiveMap() {
+  clearTimeout(liveTimer);
+  liveMap?.map?.close();
+  liveMap = null;
+  $('#liveMap').innerHTML = '';
+}
+function openLiveMap() {
+  closeLiveMap();
+  liveMap = { map: null, runs: -1 };
+  refreshLiveMap();
+}
+/** Track and turns so far. The recording itself is only read; the full analysis comes at its end. */
+function refreshLiveMap() {
+  clearTimeout(liveTimer);
+  const box = $('#liveMap'), note = $('#liveMapNote'), m = liveMap, began = performance.now();
+  if (!m) return;
+  try {
+    if (!document.hidden && !m.map?.busy()) {
+      const track = analyzeTrack(state.recorder.gps.map((f) => ({ ...f, t: f.tHostMs })));
+      note.textContent = !state.recorder.active ? 'Nagrywanie jest zakończone. Cały przejazd jest na karcie Przejazdy.'
+        : !gps.on ? 'Nagrywam bez lokalizacji, więc nie ma trasy do pokazania.'
+          : !track ? 'Czekam na pierwsze pozycje GPS.' : 'Nagrywanie trwa. Kąty są wstępne, dokładne będą po zakończeniu.';
+      if (track) {
+        const pts = estimatePath(track, Object.values(state.count.yaw).filter((b) => b.t.length)), { turns } = state.count;
+        // the page is built again only when the first run appears, which adds the list and a button
+        if (!m.map || ((track.runs.length > 0) !== m.runs && !m.map.open())) {
+          m.map?.close();
+          m.runs = track.runs.length > 0;
+          box.innerHTML = trackHtml(track, { devices: state.devices });
+          $('h2', box)?.remove();
+          m.map = setupMap(box, track, pts, turns, null);
+        } else m.map.update(track, pts, turns);
+      }
+    }
+  } catch (e) { log(`Mapa przejazdu: ${errText(e)}`); note.textContent = 'Nie udało się narysować trasy. Nagrywanie trwa dalej.'; }
+  if (state.recorder.active) liveTimer = setTimeout(refreshLiveMap, Math.max(3000, 25 * (performance.now() - began)));   // long rides: less often
 }
 
 async function exportCsv(session, processed) {
@@ -1228,7 +1343,7 @@ if (native?.update) {
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
 renderCoachNote();
-const APP_BUILD = '2026-12-28b';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-28c';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

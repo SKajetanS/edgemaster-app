@@ -135,6 +135,7 @@ main { max-width: 720px; margin: 0 auto; }
 .seg button.on[data-side="2"], .seg button.on[data-side="right"] { background: var(--right); }
 
 .group { margin: 0 0 20px; border-radius: 16px; background: var(--bg); overflow: hidden; }
+.is-recording .stage { height: calc(100svh - var(--bar) - var(--safe-b) - 509px); }
 .group.flat { margin: 14px 0 0; border: 1px solid var(--line); border-radius: 13px; }
 .radio { width: 100%; min-height: 54px; padding: 8px 16px; display: flex; align-items: center; gap: 12px; border: 0; background: none; text-align: left; font-weight: 500; }
 .radio + .radio, .section + .section { border-top: 1px solid var(--line); }
@@ -154,6 +155,7 @@ main { max-width: 720px; margin: 0 auto; }
 .line-btn .side-note { margin-left: auto; font-weight: 400; color: var(--dim); }
 .line-btn.plain { color: var(--bad); }
 .line-btn:active, .session-item:active { background: #f3f7fa; }
+[hidden] + .line-btn { border-top: 0 !important; }
 .group > * + .line-btn, .group > * + details, .session-item + .session-item, .metric + .metric { border-top: 1px solid var(--line); }
 
 summary { min-height: 54px; display: flex; align-items: center; justify-content: space-between; list-style: none; cursor: pointer; font-weight: 500; }
@@ -206,7 +208,25 @@ details[open] > summary::after { transform: translateY(5px) rotate(-135deg); }
 .stats.second { margin: -8px 0 24px; }
 .stats.second .v { font-size: 26px; }
 .stats.second .v small { font-size: 16px; }
-.map { width: 100%; height: 300px; display: block; touch-action: pan-y; }
+.mapbox { display: flex; flex-direction: column; }
+.mapseg { display: flex; margin: 0 0 12px; }
+.mapseg button { flex: 1 1 auto; min-width: 0; padding: 0 6px; font-size: 15px; }
+.mapseg button.on { background: var(--ink); }
+.mapbox .plot { overflow: hidden; border-radius: 12px; }
+.mapbtn { position: absolute; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 12px; background: var(--bg); color: var(--ink); box-shadow: 0 1px 6px rgba(13, 32, 48, .22); }
+.mapbtn:active { background: var(--fill); }
+.mapbtn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mapbtn.full { top: 8px; right: 8px; } .mapbtn.full .c { display: none; }
+.mapbtn.fit { top: 60px; right: 8px; }
+.mapzoom { position: absolute; right: 8px; bottom: 8px; display: grid; gap: 8px; } .mapzoom .mapbtn { position: static; }
+.mapbox .m3-credit { margin-top: 6px; }
+.mapbox.full { position: fixed; inset: 0; z-index: 20; background: var(--bg); padding-top: calc(var(--safe-t) + 8px); }
+.mapbox.full .mapseg { margin: 0 12px 8px; }
+.mapbox.full .plot { flex: 1; min-height: 0; border-radius: 0; }
+.mapbox.full .map { height: 100%; touch-action: none; }
+.mapbox.full .mapbtn.full .o { display: none; } .mapbox.full .mapbtn.full .c { display: inline; }
+.mapbox.full .map-foot { padding: 4px 16px calc(8px + var(--safe-b)); }
+.map { width: 100%; height: 340px; display: block; touch-action: pan-y; }
 /* made-up example run: said in words above it and on the picture itself */
 .sim-note { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; background: #fff3d6; color: var(--ink); font-size: 15px; line-height: 1.45; }
 .replay { position: relative; }

@@ -54,7 +54,7 @@
           <div id="spdBox" hidden><span class="v" id="stSpd">–</span><span class="k">km/h</span></div>
         </div>
 
-        <div class="group flat"><button class="line-btn" data-go="coach"><span>Trener głosowy<span class="exp" id="coachNote"></span></span></button></div>
+        <div class="group flat"><button class="line-btn" id="btnLiveMap" data-go="map" hidden><span>Mapa przejazdu<span class="exp">nagrywanie trwa dalej</span></span></button><button class="line-btn" data-go="coach"><span>Trener głosowy<span class="exp" id="coachNote"></span></span></button></div>
 
         <details id="signals">
           <summary>Sygnały z czujnika</summary>
@@ -82,6 +82,13 @@
     </section>
 
     <!-- COACH (opened from the ride tab) -->
+    <section id="tab-map" class="tab page">
+      <button class="link back" data-go="live">Jazda</button>
+      <h1>Mapa przejazdu</h1>
+      <p id="liveMapNote"></p>
+      <div id="liveMap"></div>
+    </section>
+
     <section id="tab-coach" class="tab page">
       <button class="link back" data-go="live">Jazda</button>
       <h1>Trener głosowy</h1>

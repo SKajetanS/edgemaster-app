@@ -1,6 +1,6 @@
 {
- "id": "2026-12-28b-85a5d1f",
- "note": "Trener głosowy na odcinkach, które wybierzesz z nagranych przejazdów. Przy zablokowanym telefonie wymaga instalacji 0.4.0 z komputera.",
+ "id": "2026-12-28c-602720d",
+ "note": "Mapa w trakcie nagrywania, bez kończenia przejazdu. Tło mapy do wyboru: narciarska z numerami tras, topograficzna albo satelitarna.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -53,6 +53,11 @@
    "sha256": "eb3b31950f6b1a64c8d0d5349d23a13d7656546234187990ca5cf34631dad413"
   },
   {
+   "path": "algorithms/pistes.js",
+   "size": 4268,
+   "sha256": "0e5914216c7561c7572a9e206e1c3b0ee88d4dfc46cb4bb105bd6f1186545f33"
+  },
+  {
    "path": "algorithms/simrun.js",
    "size": 7328,
    "sha256": "6694caac51cc5ee067cf909b0ab28628cb6ec5bec4af4a81e5b2882eda194227"
@@ -74,8 +79,8 @@
   },
   {
    "path": "css/app.css",
-   "size": 21514,
-   "sha256": "023b12468229842351270d65f02df15b129ef8b0c2ca7583ab5d7f612b4002f6"
+   "size": 23074,
+   "sha256": "e8e3732f1443bd250df99c181a89dad25f528794e0bb4cc7c98989e371729277"
   },
   {
    "path": "fw/edgemaster-0.1.6.gbl",
@@ -84,13 +89,13 @@
   },
   {
    "path": "index.html",
-   "size": 10240,
-   "sha256": "33ef850d5e773d9e1e8406e5f072a9f33ece561063145ee50a96a17fc2e021b4"
+   "size": 10598,
+   "sha256": "827b79d1c061b63b46f615a47b27f7f57974db529a7fff50c1ae220c55b61925"
   },
   {
    "path": "js/app.js",
-   "size": 71542,
-   "sha256": "4bcdcb7e24751b261c1f706233a45dce1c4003ba9afc37549096ff2f2bdf5392"
+   "size": 78601,
+   "sha256": "d76fe884b5791c78b621d9ca116b7b1c8facc7bcd9bf273a4a73df09d99ee289"
   },
   {
    "path": "js/boot3d.js",
@@ -119,18 +124,23 @@
   },
   {
    "path": "js/map.js",
-   "size": 3519,
-   "sha256": "3a9882e043b9e879302190c1cf3e7d2ae1ebdee8554cb604477cb5172e50e976"
+   "size": 14209,
+   "sha256": "699161724053f73d80e96052b7db567f3837a678f2b1bf218355f845a0657254"
   },
   {
    "path": "js/map3d.js",
-   "size": 22545,
-   "sha256": "83b1c6c6c75ff3025554e1e03d6d2e7daef2ad1d695c0d989a8f39b8d94661bc"
+   "size": 23562,
+   "sha256": "2041d233ef118295ea57500d5219ae91aab0f546e6b871f46f2086a5890e615b"
   },
   {
    "path": "js/native.js",
    "size": 96778,
    "sha256": "9832d48c1578f2b1d02fee56314571e9cfdb4a14c5d389a3a2e28bb2d1409d5b"
+  },
+  {
+   "path": "js/pistes.js",
+   "size": 7760,
+   "sha256": "cece82147d579b4b9d70a3cc7b6d34cce7ef9ab7d54a1baea9a7dc81f0f02e56"
   },
   {
    "path": "js/recorder.js",
@@ -148,6 +158,11 @@
    "sha256": "2ce3c115a2293f5bb214964e0ed46d6f74935689260ff6aa9db19fd42289f32d"
   },
   {
+   "path": "js/tiles.js",
+   "size": 7785,
+   "sha256": "2e39fc8a70f2c1df0cccb695282f52e1a48bd756480a5042418e786e19387a8c"
+  },
+  {
    "path": "models/ski-set.glb",
    "size": 390808,
    "sha256": "298cc0e4714759839e36c69df034e20a4eb057e8e8b9a55720af079653321898"
@@ -160,7 +175,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "7279b43368b30d128def3cb7d0dc591f8cc012305db26b43a9d4b0e3a44ba18c"
+   "sha256": "3ba6b52aa36a6b65e023ce30b7f57c0ee720eef8b8a8c3f065019af8315ff685"
   }
  ]
 }
