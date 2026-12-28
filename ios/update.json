@@ -1,6 +1,6 @@
 {
- "id": "2026-12-28c-602720d",
- "note": "Mapa w trakcie nagrywania, bez kończenia przejazdu. Tło mapy do wyboru: narciarska z numerami tras, topograficzna albo satelitarna.",
+ "id": "2026-12-28d-1d3bb49",
+ "note": "Szybsze ładowanie: zdjęcia satelitarne, lista przejazdów i otwieranie długich przejazdów.",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -69,8 +69,8 @@
   },
   {
    "path": "algorithms/slope.js",
-   "size": 10858,
-   "sha256": "75e59f20f488fb5b6ba6226471aea8505b7fe7ab19e31c5b866bd4d7ab56922e"
+   "size": 13218,
+   "sha256": "78cc4d4cc9059fb4d08c68c66cca3a61462a5aa0678cc6fc6828ce7a4aadfc08"
   },
   {
    "path": "algorithms/timesync.js",
@@ -94,8 +94,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 78601,
-   "sha256": "d76fe884b5791c78b621d9ca116b7b1c8facc7bcd9bf273a4a73df09d99ee289"
+   "size": 79318,
+   "sha256": "63619f0192ba1c3d8327c59d95059b64c48e29f639bb25adcfb55f90b8e30e4b"
   },
   {
    "path": "js/boot3d.js",
@@ -124,8 +124,8 @@
   },
   {
    "path": "js/map.js",
-   "size": 14209,
-   "sha256": "699161724053f73d80e96052b7db567f3837a678f2b1bf218355f845a0657254"
+   "size": 15121,
+   "sha256": "40e145678470cfdd01f7eec8c9543a6df25696a0a8e18122cf28ac893f823ed4"
   },
   {
    "path": "js/map3d.js",
@@ -144,8 +144,8 @@
   },
   {
    "path": "js/recorder.js",
-   "size": 24745,
-   "sha256": "2f52f85e25872a1e0b489fc7fc82132e8fe7c29e0150f736e249a7e2604b106c"
+   "size": 25718,
+   "sha256": "69c39dcfa6bf2f19396c67ad81e2ee848c1aa6af4e461dbf4c8c9f20dd065632"
   },
   {
    "path": "js/replay.js",
@@ -159,8 +159,8 @@
   },
   {
    "path": "js/tiles.js",
-   "size": 7785,
-   "sha256": "2e39fc8a70f2c1df0cccb695282f52e1a48bd756480a5042418e786e19387a8c"
+   "size": 8750,
+   "sha256": "1f7a8cbdec35c679f29c9de9d3a0ea81e3f36a4ca98fa330a7bd67577db11964"
   },
   {
    "path": "models/ski-set.glb",
@@ -175,7 +175,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "3ba6b52aa36a6b65e023ce30b7f57c0ee720eef8b8a8c3f065019af8315ff685"
+   "sha256": "34801fe8992abf203f5b42a30a7f7b7c9ebb949a9ae3e889abdf1e91562aa531"
   }
  ]
 }

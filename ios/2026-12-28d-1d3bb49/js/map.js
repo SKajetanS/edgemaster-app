@@ -14,7 +14,7 @@ export const EDGE_STEPS = [
 export const LIFT = '#a9b7c3';
 const stepOf = (v) => EDGE_STEPS.reduce((k, s, i) => (v >= s.from ? i : k), 0);
 
-const MAX_ZOOM = 18, MIN_ZOOM = 9, KEEP = 220, AT_ONCE = 6;   // zoom as on web maps; tiles kept; requests at the same time
+const MAX_ZOOM = 18, MIN_ZOOM = 9, KEEP = 260, AT_ONCE = 10, CALM_MS = 140, PISTE_MS = 900;   // zoom as on web maps; tiles kept; requests at the same time
 
 /**
  * Flat map of a track with an optional background. Coordinates: "world" = Web Mercator, 0..1.
@@ -25,13 +25,12 @@ export class TrackMap {
   constructor(canvas, spot, { onTouch, onTrouble = () => {} }) {
     Object.assign(this, { canvas, spot, onTouch, onTrouble, full: false, mark: null, own: false, pts: [], xy: null, from: 0, to: 0 });
     this.base = BASES.none; this.cache = new Map(); this.want = []; this.busy = 0; this.bad = 0; this.good = 0;
-    this.stop = new AbortController();
     this.ski = new Pistes(() => { if (!this.closed) this.draw(); });
     this.x = 0.5; this.y = 0.35; this.z = 14;
     this._fingers();
     new ResizeObserver(() => { if (!canvas.clientWidth) return; if (!this.own && this.xy) this.fit(); else this.draw(); }).observe(canvas);
   }
-  close() { this.stop.abort(); this.cache.clear(); this.closed = true; }
+  close() { this.closed = true; for (const v of this.cache.values()) v.busy?.abort?.(); this.cache.clear(); clearTimeout(this.late); clearTimeout(this.calm); clearTimeout(this.again); }
 
   /** kind(i), edge(i): as in analyzeTrack() and per turn; fit: show the whole part again */
   setTrack({ pts, origin, kind, edge, from = 0, to = pts.length - 1 }, fit = true) {
@@ -53,6 +52,8 @@ export class TrackMap {
     for (const p of this.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
     const [s, w] = fromLocal(this.origin, x0, y0), [n, e] = fromLocal(this.origin, x1, y1);
     this.ski.need({ s, w, n, e });
+    // the question about the pistes can take half a minute: ready-made pictures fill the time
+    if (!this.ski.now && !this.late) { this.askedAt = Date.now(); this.late = setTimeout(() => { if (!this.closed) this.draw(); }, PISTE_MS + 10); }
   }
 
   fit() {
@@ -70,6 +71,8 @@ export class TrackMap {
     this.z = Math.min(this.base === BASES.none ? 20 : MAX_ZOOM, Math.max(MIN_ZOOM, this.z + Math.log2(f)));
     const b = this._world(px, py);
     this.x += a[0] - b[0]; this.y += a[1] - b[1]; this.own = true;
+    // while the fingers still zoom, the steps in between are not worth a download
+    this.calmAt = Date.now() + CALM_MS; clearTimeout(this.calm); this.calm = setTimeout(() => { if (!this.closed) this.draw(); }, CALM_MS + 10);
     this.draw();
   }
   pan(dx, dy) { const s = this._scale(); this.x -= dx / s; this.y -= dy / s; this.own = true; this.draw(); }
@@ -129,14 +132,16 @@ export class TrackMap {
   // ---- background
   _key(l, z, x, y) { return `${l.id}/${z}/${x}/${y}`; }
   _load() {
+    if (Date.now() < (this.calmAt ?? 0)) return;
     while (this.busy < AT_ONCE && this.want.length && !this.closed) {
       const { l, z, x, y, key } = this.want.shift();
       const had = this.cache.get(key);
       if (had && (had.img || had.busy || Date.now() - had.failed < 20000)) continue;
-      this.cache.set(key, { busy: true });
+      const ctl = new AbortController();
+      this.cache.set(key, { busy: ctl });
       this.busy++;
-      (l.get ?? fetchTile)(l.url(z, x, y), this.stop.signal).then((img) => { this.cache.set(key, { img: l.work ? l.work(z)(img) : img }); this.good++; this.bad = 0; })
-        .catch(() => { this.cache.set(key, { failed: Date.now() }); this.bad++; })
+      (l.get ?? fetchTile)(l.url(z, x, y), ctl.signal, [z, x, y]).then((img) => { this.cache.set(key, { img: l.work ? l.work(z)(img) : img }); this.good++; this.bad = 0; })
+        .catch(() => { if (ctl.signal.aborted) { this.cache.delete(key); return; } this.cache.set(key, { failed: Date.now() }); this.bad++; })
         .finally(() => { this.busy--; if (this.closed) return; if (this.bad === 0 || this.bad >= 4) this.onTrouble(this.bad > 0); this._retry(); this.draw(); this._load(); });
     }
   }
@@ -147,7 +152,7 @@ export class TrackMap {
     const [l0, t0] = this._world(0, 0), [r0, b0] = this._world(W, H), S = this._scale(), used = new Set();
     for (const l of this.base.layers) {
       const z = Math.min(l.max, Math.round(this.z) + (l.more ?? 0)), n = 2 ** z, size = S / n;
-      if (z < (l.min ?? 0) || (l.id === 'p' && (this.ski.now || !this.ski.failed))) continue;   // ready-made picture of the pistes: only if the data did not come
+      if (z < (l.min ?? 0) || (l.id === 'p' && (this.ski.now || (!this.ski.failed && Date.now() - this.askedAt < PISTE_MS)))) continue;   // ready-made picture of the pistes: only until the data comes
       for (let y = Math.floor(t0 * n); y <= Math.floor(b0 * n); y++) for (let x = Math.floor(l0 * n); x <= Math.floor(r0 * n); x++) {
         if (x < 0 || y < 0 || x >= n || y >= n || (l.only && !l.only(z, x, y))) continue;
         const key = this._key(l, z, x, y), got = this.cache.get(key)?.img;
@@ -168,6 +173,8 @@ export class TrackMap {
       }
     }
     this.want.sort((a, b) => a.d - b.d);
+    // what has left the screen makes room for what is on it
+    for (const [k, v] of this.cache) if (v.busy && !used.has(k)) v.busy.abort();
     if (this.cache.size > KEEP) for (const [k, v] of this.cache) { if (this.cache.size <= KEEP) break; if (!used.has(k) && !v.busy) this.cache.delete(k); }
     this._load();
   }

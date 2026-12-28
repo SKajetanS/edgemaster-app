@@ -10,9 +10,9 @@
 //  * Slope: height lost / way made down the fall line; the fall line is the mean direction.
 //  * What is left of the tilt after the slope: sideways = edge angle, forwards = flex of the boot
 //    against the posture during the calibration.
-import { m3, v3, RAD, DEG } from './math3d.js';
+import { RAD, DEG } from './math3d.js';
 import { Mahony } from './ahrs.js';
-import { rawToUnits } from './pipeline.js';
+import { ACC_LSB_G, GYR_LSB_DPS } from './pipeline.js';
 import { estimatePath } from './path.js';
 
 const G = 9.81;
@@ -27,55 +27,71 @@ function box(x, h) {
 }
 
 /**
- * @param {number[][]} acc g, @param {number[][]} gyr deg/s, both in boot axes at equal steps of dt (s)
+ * Flat arrays (x, y, z, x, y, z, ...) and no objects inside the loop: it runs over every sample of
+ * the runs 36 times. The filter is the one of ahrs.js written out, with a fixed gain.
+ * @param {Float64Array} acc g, @param {Float64Array} gyr deg/s, both in boot axes at equal steps of dt (s)
  * @param {ArrayLike<number>} v speed m/s, @param {ArrayLike<number>} sa sine of the slope
- * @returns {{up:number[][], yaw:Float64Array, psi:Float64Array}} vertical in boot axes, rotation
+ * @returns {{up:Float64Array, yaw:Float64Array, psi:Float64Array}} vertical in boot axes, rotation
  *   about it (deg/s), direction of the ski in the snow plane from the fall line (rad, + = left)
  */
 export function attitudeAfter(acc, gyr, dt, v, sa) {
-  const n = acc.length, m = new Mahony({ kp: KP, ki: KI }), W = Math.round(HALF_MS / 1000 / dt), S = Math.max(1, Math.round(0.06 / dt));
-  m.initFromAccel(v3.mean(acc.slice(0, Math.round(0.3 / dt))));
-  m.elapsed = 1e3;                       // no fast start: the passes take care of it
-  const nrm = Array.from({ length: n }, () => [0, 0, 1]), ups = [], psi = new Float64Array(n);
-  let turn = null;                       // acceleration in world axes, g
+  const n = v.length, F = () => new Float64Array(n), W = Math.round(HALF_MS / 1000 / dt), S = Math.max(1, Math.round(0.06 / dt));
+  const start = [0, 0, 0], few = Math.min(n, Math.round(0.3 / dt)), init = new Mahony(), rej = init.accRejectG;
+  for (let i = 0; i < few; i++) for (let c = 0; c < 3; c++) start[c] += acc[3 * i + c] / few;
+  init.initFromAccel(start);
+  let [q0, q1, q2, q3] = init.q, bx = 0, by = 0, bz = 0;
+  const nx = F(), ny = F(), nz = F().fill(1), fx = F(), fy = F(), fz = F(), psi = F();
+  const vel = [F(), F(), F()], turn = [F(), F(), F()];      // acceleration in world axes, g
+  let up = new Float64Array(3 * n), prev = new Float64Array(3 * n);
   for (let pass = 0; pass < PASSES; pass++) {
-    const back = pass % 2 === 1, up = new Array(n), fw = new Array(n);
-    if (pass) m.bias = m.bias.map((x) => -x);
+    const back = pass % 2 === 1, sign = back ? -RAD : RAD;
+    [up, prev] = [prev, up];
+    if (pass) { bx = -bx; by = -by; bz = -bz; }
     let w = 0;
     for (let k = 0; k < n; k++) {
-      const i = back ? n - 1 - k : k, R = m3q(m.q);
-      let a = turn?.[i];
-      if (!a) {
-        const f = v3.normalize(v3.cross([R[0][1], R[1][1], R[2][1]], nrm[i]));
-        w += Math.min(1, 15 * dt) * (v3.dot(R[2], gyr[i]) - w);
+      const i = back ? n - 1 - k : k, j = 3 * i;
+      const r00 = 1 - 2 * (q2 * q2 + q3 * q3), r01 = 2 * (q1 * q2 - q0 * q3), r02 = 2 * (q1 * q3 + q0 * q2);
+      const r10 = 2 * (q1 * q2 + q0 * q3), r11 = 1 - 2 * (q1 * q1 + q3 * q3), r12 = 2 * (q2 * q3 - q0 * q1);
+      const r20 = 2 * (q1 * q3 - q0 * q2), r21 = 2 * (q2 * q3 + q0 * q1), r22 = 1 - 2 * (q1 * q1 + q2 * q2);
+      let tx, ty, tz;
+      if (pass) { tx = turn[0][i]; ty = turn[1][i]; tz = turn[2][i]; } else {
+        const cx = r11 * nz[i] - r21 * ny[i], cy = r21 * nx[i] - r01 * nz[i], cz = r01 * ny[i] - r11 * nx[i], h = Math.sqrt(cx * cx + cy * cy + cz * cz) || 1;
+        w += Math.min(1, 15 * dt) * (r20 * gyr[j] + r21 * gyr[j + 1] + r22 * gyr[j + 2] - w);
         const c = (v[i] * w * RAD) / G;
-        a = [-f[1] * c, f[0] * c, 0];
+        tx = (-cy / h) * c; ty = (cx / h) * c; tz = 0;
       }
-      const f = [R[0][0] * a[0] + R[1][0] * a[1] + R[2][0] * a[2], R[0][1] * a[0] + R[1][1] * a[1] + R[2][1] * a[2], R[0][2] * a[0] + R[1][2] * a[1] + R[2][2] * a[2]];
-      m.update(v3.scale(gyr[i], back ? -RAD : RAD), v3.sub(acc[i], f), dt);
-      const Q = m3q(m.q);
-      up[i] = Q[2];
-      fw[i] = v3.normalize(v3.cross([Q[0][1], Q[1][1], Q[2][1]], nrm[i]));
+      const ax = acc[j] - (r00 * tx + r10 * ty + r20 * tz), ay = acc[j + 1] - (r01 * tx + r11 * ty + r21 * tz), az = acc[j + 2] - (r02 * tx + r12 * ty + r22 * tz);
+      let gx = gyr[j] * sign, gy = gyr[j + 1] * sign, gz = gyr[j + 2] * sign;
+      const an = Math.sqrt(ax * ax + ay * ay + az * az), dev = Math.abs(an - 1), k1 = an <= 0.3 ? 0 : dev < rej ? 1 : Math.max(0, 1 - (dev - rej) / rej);
+      if (k1 > 0) {
+        const m = k1 / an, ex = (ay * r22 - az * r21) * m, ey = (az * r20 - ax * r22) * m, ez = (ax * r21 - ay * r20) * m;
+        bx += KI * ex * dt; by += KI * ey * dt; bz += KI * ez * dt;
+        gx += KP * ex + bx; gy += KP * ey + by; gz += KP * ez + bz;
+      }
+      const hd = 0.5 * dt, a = q0 + (-q1 * gx - q2 * gy - q3 * gz) * hd, b = q1 + (q0 * gx + q2 * gz - q3 * gy) * hd, c = q2 + (q0 * gy - q1 * gz + q3 * gx) * hd, d = q3 + (q0 * gz + q1 * gy - q2 * gx) * hd;
+      const qn = 1 / Math.sqrt(a * a + b * b + c * c + d * d);
+      q0 = a * qn; q1 = b * qn; q2 = c * qn; q3 = d * qn;
+      up[j] = 2 * (q1 * q3 - q0 * q2); up[j + 1] = 2 * (q2 * q3 + q0 * q1); up[j + 2] = 1 - 2 * (q1 * q1 + q2 * q2);
+      const s0 = 2 * (q1 * q2 - q0 * q3), s1 = 1 - 2 * (q1 * q1 + q3 * q3), s2 = up[j + 1];
+      const cx = s1 * nz[i] - s2 * ny[i], cy = s2 * nx[i] - s0 * nz[i], cz = s0 * ny[i] - s1 * nx[i], h = Math.sqrt(cx * cx + cy * cy + cz * cz) || 1;
+      fx[i] = cx / h; fy[i] = cy / h; fz[i] = cz / h;
     }
-    ups.push(up);
-    const vel = [0, 1, 2].map((j) => fw.map((f, i) => v[i] * f[j]));
+    for (let i = 0; i < n; i++) { vel[0][i] = v[i] * fx[i]; vel[1][i] = v[i] * fy[i]; vel[2][i] = v[i] * fz[i]; }
     const mx = box(vel[0], W), my = box(vel[1], W), sm = vel.map((x) => box(x, S));
     for (let i = 0; i < n; i++) {
-      const h = Math.hypot(mx[i], my[i]) || 1, c = mx[i] / h, q = my[i] / h, ca = Math.sqrt(1 - sa[i] * sa[i]), f = fw[i];
-      nrm[i] = [sa[i] * c, sa[i] * q, ca];
-      psi[i] = Math.atan2(f[1] * c - f[0] * q, (f[0] * c + f[1] * q) * ca - f[2] * sa[i]);
+      const h = Math.sqrt(mx[i] * mx[i] + my[i] * my[i]) || 1, c = mx[i] / h, q = my[i] / h, ca = Math.sqrt(1 - sa[i] * sa[i]);
+      nx[i] = sa[i] * c; ny[i] = sa[i] * q; nz[i] = ca;
+      if (pass === PASSES - 1) psi[i] = Math.atan2(fy[i] * c - fx[i] * q, (fx[i] * c + fy[i] * q) * ca - fz[i] * sa[i]);
     }
-    turn = fw.map((_, i) => { const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); return sm.map((x) => (x[b] - x[a]) / ((b - a) * dt * G)); });
+    for (let c = 0; c < 3; c++) for (let i = 0; i < n; i++) { const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); turn[c][i] = (sm[c][b] - sm[c][a]) / ((b - a) * dt * G); }
   }
-  const last = ups[PASSES - 1], prev = ups[PASSES - 2];
-  return { up: last.map((u, i) => v3.normalize(v3.add(u, prev[i]))), yaw: box(gyr.map((g, i) => v3.dot(g, last[i])), S), psi };
-}
-function m3q([w, x, y, z]) {
-  return [
-    [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-    [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-    [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-  ];
+  const yaw = F();
+  for (let j = 0; j < 3 * n; j += 3) {
+    yaw[j / 3] = gyr[j] * up[j] + gyr[j + 1] * up[j + 1] + gyr[j + 2] * up[j + 2];
+    const x = up[j] + prev[j], y = up[j + 1] + prev[j + 1], z = up[j + 2] + prev[j + 2], h = Math.sqrt(x * x + y * y + z * z) || 1;
+    prev[j] = x / h; prev[j + 1] = y / h; prev[j + 2] = z / h;
+  }
+  return { up: prev, yaw: box(yaw, S), psi };
 }
 
 /** Edge angle (+ = tilted right) and forward flex, deg, from the vertical in boot axes. */
@@ -109,11 +125,12 @@ export function snowAngles(devices, processed, track) {
       if (to - from < 500 || t[from] - run.t0 > EDGE_MS || run.t1 - t[to - 1] > EDGE_MS) return;
       for (let i = from; i > a; i--) if (t[i] - t[i - 1] > GAP_MS) { a = i; break; }
       for (let i = from + 1; i < b; i++) if (t[i] - t[i - 1] > GAP_MS) { if (i < to) return; b = i; break; }
-      const n = (b - a) >> 1, acc = [], gyr = [], tm = new Float64Array(n), R = d.cal.R, bias = d.cal.gyroBias;
+      const n = (b - a) >> 1, acc = new Float64Array(3 * n), gyr = new Float64Array(3 * n), tm = new Float64Array(n), R = d.cal.R, bias = d.cal.gyroBias, { raw } = d, hA = ACC_LSB_G / 2, hG = GYR_LSB_DPS / 2;
       for (let i = 0; i < n; i++) {      // pairs of samples: half the work, less vibration
-        const j = a + 2 * i, p = rawToUnits(d.raw.subarray(j * 6, j * 6 + 6)), q = rawToUnits(d.raw.subarray(j * 6 + 6, j * 6 + 12));
-        acc.push(m3.mulVec(R, v3.scale(v3.add(p.acc, q.acc), 0.5)));
-        gyr.push(m3.mulVec(R, v3.sub(v3.scale(v3.add(p.gyr, q.gyr), 0.5), bias)));
+        const j = a + 2 * i, k = 6 * j;
+        const x = (raw[k] + raw[k + 6]) * hA, y = (raw[k + 1] + raw[k + 7]) * hA, z = (raw[k + 2] + raw[k + 8]) * hA;
+        const u = (raw[k + 3] + raw[k + 9]) * hG - bias[0], v = (raw[k + 4] + raw[k + 10]) * hG - bias[1], w = (raw[k + 5] + raw[k + 11]) * hG - bias[2];
+        for (let c = 0; c < 3; c++) { acc[3 * i + c] = R[c][0] * x + R[c][1] * y + R[c][2] * z; gyr[3 * i + c] = R[c][0] * u + R[c][1] * v + R[c][2] * w; }
         tm[i] = (t[j] + t[j + 1]) / 2;
       }
       parts.push({ k, a, n, t0: Math.max(run.t0, t[from]), t1: Math.min(run.t1, t[to - 1]), acc, gyr, tm, dt: (tm[n - 1] - tm[0]) / 1000 / (n - 1) });
@@ -156,7 +173,7 @@ export function snowAngles(devices, processed, track) {
     for (let i = 0; i < p.n; i++) for (const j of [p.a + 2 * i, p.a + 2 * i + 1]) {
       const w = Math.min(1, (t[j] - p.t0) / 1000, (p.t1 - t[j]) / 1000);
       if (w <= 0) continue;
-      const r = edgeAndFlex(p.up[i], p.sa[i], p.psi[i]);
+      const r = edgeAndFlex([p.up[3 * i], p.up[3 * i + 1], p.up[3 * i + 2]], p.sa[i], p.psi[i]);
       o.roll[j] = w * r.edge + (1 - w) * src.roll[j];
       o.pitch[j] = (1 - w) * src.pitch[j];
       o.flex[j] = r.flex;

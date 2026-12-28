@@ -704,7 +704,8 @@ function processSession(session) {
   const boots = {};
   session.devices.forEach((d, i) => {
     const sk = sideKey(d.side) ?? (i === 0 ? 'left' : 'right');
-    boots[sk] = { t: Array.from(d.t), roll: Array.from(processed[i].roll), acc: [0, 1, 2].map((k) => Float32Array.from(d.t, (_, j) => d.raw[j * 6 + k] * ACC_LSB_G)) };
+    const n = d.t.length, acc = [0, 1, 2].map((k) => { const a = new Float32Array(n); for (let j = 0; j < n; j++) a[j] = d.raw[j * 6 + k] * ACC_LSB_G; return a; });
+    boots[sk] = { t: d.t, roll: processed[i].roll, acc };
   });
   const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: processed[i].gx, gy: processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);
   const analysis = analyzeSession(boots, { exclude: notSkiing(track, act.segs) });
@@ -725,7 +726,8 @@ async function renderSessions() {
   $('#sessionDetail').hidden = true;
   list.hidden = false;
   let items = [];
-  try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<h1>Przejazdy</h1><p class="bad">Błąd bazy: ${errText(e)}</p>`; return; }
+  const slow = setTimeout(() => { list.innerHTML = '<h1>Przejazdy</h1><p>Wczytuję przejazdy…</p>'; }, 400);
+  try { items = await sessionsDb.list(); } catch (e) { list.innerHTML = `<h1>Przejazdy</h1><p class="bad">Błąd bazy: ${errText(e)}</p>`; return; } finally { clearTimeout(slow); }
   if (!items.length) { list.innerHTML = '<h1>Przejazdy</h1><div class="empty"><h2>Jeszcze nic tu nie ma</h2><p>Każdy przejazd nagrany na karcie „Jazda” pojawi się tutaj razem z analizą skrętów.</p></div>'; addExample(list); return; }
   list.innerHTML = '<h1>Przejazdy</h1>';
   let day = null, group = null;
@@ -740,7 +742,7 @@ async function renderSessions() {
     const sum = fresh[s.id] ?? s.summary, n = sum?.turnCount, el = document.createElement('button');
     el.className = 'session-item';
     el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}${sum?.maxSpeed > 1 ? `, ${kmh(sum.maxSpeed)} km/h` : ''}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
-    el.addEventListener('click', () => openSession(s.id));
+    el.addEventListener('click', () => openSession(s.id, el));
     group.appendChild(el);
   }
   addExample(list);
@@ -769,7 +771,19 @@ const counted = {
   set(id, v) { try { localStorage.setItem('em.counted', JSON.stringify({ ...this.all(), [id]: v })); } catch { /* the list shows the old number */ } },
   drop(id) { const a = this.all(); delete a[id]; try { localStorage.setItem('em.counted', JSON.stringify(a)); } catch { /* ignore */ } },
 };
-const openSession = async (id) => showSession(await sessionsDb.get(id));
+async function openSession(id, el) {
+  if (opening) return;
+  opening = true;
+  const small = el?.querySelector('.d'), was = small?.textContent;
+  el?.setAttribute('aria-busy', 'true');
+  if (small) small.textContent = 'Wczytuję…';
+  try {
+    const s = await sessionsDb.get(id);
+    await new Promise((r) => setTimeout(r, 30));      // the note is on the screen before the analysis takes the processor
+    if ($('#sessionList').offsetParent) showSession(s);
+  } finally { opening = false; el?.removeAttribute('aria-busy'); if (small) small.textContent = was; }
+}
+let opening = false;
 /** A stored session, or the made-up example, which is not in the database. */
 function showSession(s) {
   const { processed, analysis, track, radii, sidecut, snow, flex, act } = processSession(s);
@@ -1343,7 +1357,7 @@ if (native?.update) {
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
 renderCoachNote();
-const APP_BUILD = '2026-12-28c';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-28d';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

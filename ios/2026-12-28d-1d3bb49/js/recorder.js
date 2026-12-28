@@ -479,15 +479,30 @@ export const recordingJournal = {
   },
   clear: () => tx('readwrite', (st) => st.clear(), 'journal'),
 };
+/**
+ * What the list of rides shows, kept beside the rides: reading a ride from the database brings all
+ * its samples, about 36 MB for two hours. A missing entry is made from the ride itself.
+ */
+const HEADS = 'em.heads';
+const head = (s) => ({ id: s.id, name: s.name, startedAt: s.startedAt, durationS: s.durationS, summary: s.summary, devices: s.devices.map((d) => ({ side: d.side, uid: d.uid, n: d.seq.length, missing: d.missing })) });
+const heads = {
+  all() { try { return JSON.parse(localStorage.getItem(HEADS)) ?? {}; } catch { return {}; } },
+  write(a) { try { localStorage.setItem(HEADS, JSON.stringify(a)); } catch { /* full: the list reads the rides again */ } },
+};
 export const sessionsDb = {
-  save: (s) => tx('readwrite', (st) => st.put(s)),
+  async save(s) { await tx('readwrite', (st) => st.put(s)); heads.write({ ...heads.all(), [s.id]: head(s) }); },
   get: (id) => tx('readonly', (st) => st.get(id)),
-  delete: (id) => tx('readwrite', (st) => st.delete(id)),
+  async delete(id) { await tx('readwrite', (st) => st.delete(id)); const a = heads.all(); delete a[id]; heads.write(a); },
   async list() {
-    const all = await tx('readonly', (st) => st.getAll());
-    return (all || [])
-      .map((s) => ({ id: s.id, name: s.name, startedAt: s.startedAt, durationS: s.durationS, summary: s.summary, devices: s.devices.map((d) => ({ side: d.side, uid: d.uid, n: d.seq.length, missing: d.missing })) }))
-      .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+    const ids = await tx('readonly', (st) => st.getAllKeys()), old = heads.all(), now = {};
+    let same = Object.keys(old).length === ids.length;
+    for (const id of ids) {
+      now[id] = old[id];
+      if (!now[id]) { const s = await this.get(id); if (s) now[id] = head(s); same = false; }   // one at a time: together they may not fit in memory
+      if (!now[id]) delete now[id];
+    }
+    if (!same) heads.write(now);
+    return Object.values(now).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
   },
 };
 
