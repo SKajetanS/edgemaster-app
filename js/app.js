@@ -21,6 +21,7 @@ import { hostNow } from '../algorithms/timesync.js';
 import { analyzeSession, METRIC_INFO } from '../algorithms/skimetrics.js';
 import * as cal from '../algorithms/calibration.js';
 import { activities } from '../algorithms/activity.js';
+import { findTricks } from '../algorithms/tricks.js';
 import { ODR_HZ, inspectGbl, SIDE, STATE, PRODUCT_ID } from '../protocol/protocol.js';
 
 // Set by ios-app/src/native.js inside the iPhone app; undefined in a browser.
@@ -686,15 +687,16 @@ function processSession(session) {
     const bp = new BootProcessor(d.cal ?? null);
     const n = d.seq.length;
     const roll = new Float32Array(n), pitch = new Float32Array(n), g = new Float32Array(n), yaw = new Float32Array(n);
-    const gx = new Float32Array(n), gy = new Float32Array(n), gm = new Float32Array(n);
+    const gx = new Float32Array(n), gy = new Float32Array(n), gm = new Float32Array(n), up = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const s = rawToUnits(d.raw.subarray(i * 6, i * 6 + 6));
       const o = bp.push(d.t[i], s.acc, s.gyr);
       roll[i] = o.roll; pitch[i] = o.pitch; g[i] = o.g; yaw[i] = o.yawRate;
       if (d.cal) { gx[i] = o.gyrB[0]; gy[i] = o.gyrB[1]; }   // walking needs to know the axes of the boot
       gm[i] = Math.hypot(o.gyrB[0], o.gyrB[1], o.gyrB[2]);
+      up[i] = o.up;
     }
-    return { roll, pitch, g, yaw, gx, gy, gm };
+    return { roll, pitch, g, yaw, gx, gy, gm, up };
   });
   const track = analyzeTrack(session.gps);
   // runs with a track: angles to the snow instead of to the vertical (the CSV keeps the live ones)
@@ -708,11 +710,13 @@ function processSession(session) {
     boots[sk] = { t: d.t, roll: processed[i].roll, acc };
   });
   const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: processed[i].gx, gy: processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);
-  const analysis = analyzeSession(boots, { exclude: notSkiing(track, act.segs) });
+  const exclude = notSkiing(track, act.segs), analysis = analyzeSession(boots, { exclude });
+  let tricks = null;       // both boots needed, and to know where "down" is they must be calibrated
+  if (session.devices.every((d) => d.cal)) try { tricks = findTricks(session.devices.map((d, i) => ({ t: d.t, raw: d.raw, up: processed[i].up, yaw: processed[i].yaw })), track, exclude, ACC_LSB_G); } catch (e) { log(`Skoki i obroty: ${errText(e)}`); }
   const sidecut = session.sidecut ?? readSidecut();
   const radii = turnRadii(analysis.turns ?? [], session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), track, sidecut);
   const flex = session.devices.map((d, i) => (processed[i].flex ? flexInTurns(analysis.turns ?? [], d.t, processed[i].flex) : null));
-  return { processed, analysis, track, radii, sidecut, snow, flex, act };
+  return { processed, analysis, track, radii, sidecut, snow, flex, act, tricks };
 }
 function processAndSummarise(session) {
   const { analysis, track } = processSession(session);
@@ -786,7 +790,7 @@ async function openSession(id, el) {
 let opening = false;
 /** A stored session, or the made-up example, which is not in the database. */
 function showSession(s) {
-  const { processed, analysis, track, radii, sidecut, snow, flex, act } = processSession(s);
+  const { processed, analysis, track, radii, sidecut, snow, flex, act, tricks } = processSession(s);
   if (!s.simulated && analysis.ok) counted.set(s.id, { turnCount: analysis.summary.turnCount, maxSpeed: track?.maxSpeed ?? null });
   const det = $('#sessionDetail');
   $('#sessionList').hidden = true;
@@ -826,7 +830,8 @@ function showSession(s) {
     </div>` : `<p>Za mało danych do analizy (${analysis.reason}).</p>`}
     ${track ? speedHtml(track) : ''}
     ${s.devices.some((d) => d.t.length > 1) ? replayHtml(s.simulated) : ''}
-    ${track ? trackHtml(track, s) : ''}
+    ${track ? trackHtml(track, s, tricks) : ''}
+    ${tricksHtml(tricks, Math.min(...s.devices.filter((d) => d.t.length > 1).map((d) => d.t[0])), m)}
     <div class="group pad"><div class="chart-label">Kąt wychylenia <i class="sl">lewa</i><i class="sr">prawa</i></div>
     <div class="plot"><canvas id="sessChart" class="chart tall"></canvas><i class="playhead" id="playhead"></i></div></div>
     ${m?.turnCount ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
@@ -850,7 +855,14 @@ function showSession(s) {
   const series = s.devices.map((d, i) => ({ t: d.t, values: processed[i].roll, color: css(d.side === 2 ? '--right' : '--left') }));
   const t = s.devices.reduce((a, d) => (d.t.length > a.length ? d.t : a), []);
   window.scrollTo(0, 0);
-  setupReplay(s, processed, analysis, track);
+  setupReplay(s, processed, analysis, track, tricks ?? []);
+  $('#trickList')?.addEventListener('click', (e) => {
+    const b = e.target.closest('.run-item');
+    if (!b || !replay) return;
+    replay.toggle(false);
+    replay.seek(tricks[Number(b.dataset.trick)].t0 - 1500);     // a moment before, ready to be played
+    $('#replay').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
   drawSessionChart($('#sessChart'), { t, series, unit: '°', markers: (analysis.turns ?? []).map((x) => ({ t0: x.tStart, t1: x.tEnd })) });
 }
 
@@ -860,17 +872,31 @@ function activityHtml({ total }, track) {
   return `<h2>Przebieg, wskaźnik próbny</h2><div class="group metrics">${rows.map(([k, label]) => `<div class="metric"><span class="k">${label}</span><span class="v">${duration(total[k])}</span></div>`).join('')}</div>
     <p class="fine">Chodzenie jest rozpoznawane po ruchu butów na przemian, a zjazdy i wyciąg po GPS. Skręty są liczone tylko w zjazdach, a bez trasy wszędzie poza chodzeniem.</p>`;
 }
+/** Jumps and spins; from = start of the recording, so that the times are those of the replay. */
+function tricksHtml(tricks, from, m) {
+  if (!tricks || (!tricks.length && !m?.turnCount)) return '';
+  const ten = (v) => Math.round(Math.abs(v) / 10) * 10, s1 = (v) => fmt(v, 1).replace('.', ','), side = (v) => (v > 0 ? 'w lewo' : 'w prawo');
+  const item = (x, i) => {
+    const v = x.speed === null ? '' : `, ${kmh(x.speed)} km/h`, at = clock(x.t0 - from);
+    const [name, note, val, unit] = x.kind === 'spin' ? [`Obrót ${side(x.turn)} na śniegu`, `${s1((x.t1 - x.t0) / 1000)} s${v}`, `${ten(x.turn)}°`, 'obrót']
+      : x.spun ? [`Skok z obrotem ${side(x.turn)}`, `ok. ${s1(x.air)} s w powietrzu${v}, lądowanie po ok. ${ten(x.landed)}°`, `${ten(x.turn)}°`, 'cały obrót']
+        : ['Skok', `ok. ${s1(x.air)} s w powietrzu${v}`, x.length === null ? '–' : `ok. ${fmt(x.length)} m`, 'długość'];
+    return `<button class="run-item" data-trick="${i}"><span>${name}<span class="exp">${at}, ${note}</span></span><span class="v">${val}<span class="exp">${unit}</span></span></button>`;
+  };
+  return `<h2>Skoki i obroty, wskaźnik próbny</h2>${tricks.length ? `<div class="group" id="trickList">${tricks.map(item).join('')}</div>
+    <p class="fine">Dotknij pozycji, żeby zobaczyć ją w powtórce. Czas w powietrzu jest liczony z ruchu butów, z dokładnością do ok. 0,1 s, a długość z tego czasu i prędkości telefonu. Małe podskoki, poniżej ok. 0,3 s, są pomijane.</p>` : '<p class="fine">Nie znaleziono skoków dłuższych niż ok. 0,3 s ani obrotów większych niż zwykły skręt.</p>'}`;
+}
 const speedHtml = (track, r = track.runs) => `<div class="stats second">
       <div><span class="v">${kmh(track.maxSpeed)}<small> km/h</small></span><span class="k">maks. prędkość</span></div>
       ${r.length ? `<div><span class="v">${metres(track.dist)}</span><span class="k">długość</span></div>
       <div><span class="v">${metres(track.drop)}</span><span class="k">w pionie</span></div>` : ''}
     </div>`;
 const runItems = (r) => r.map((x, i) => `<button class="run-item" aria-pressed="false" data-run="${i}"><span>Zjazd ${i + 1}<span class="exp">${duration((x.t1 - x.t0) / 1000)}, średnie nachylenie ${fmt(x.slopeDeg)}°</span></span><span class="v">${kmh(x.maxSpeed)} km/h<span class="exp">${plain(metres(x.dist))}, ${plain(metres(x.drop))} w pionie</span></span></button>`).join('');
-function trackHtml(track, s) {
+function trackHtml(track, s, tricks = null) {
   const sim = s.simulated || (s.devices.length > 0 && s.devices.every((d) => d.name?.startsWith('SIM-'))), r = track.runs;
   return `<h2>Trasa${sim ? ' (symulacja)' : ''}</h2>
     <div class="group pad">
-      <div class="map-key">${EDGE_STEPS.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join('')}${r.length && track.segs.length > r.length ? `<span><i style="background:${LIFT}"></i>wyciąg, postój</span>` : ''}</div>
+      <div class="map-key">${EDGE_STEPS.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join('')}${r.length && track.segs.length > r.length ? `<span><i style="background:${LIFT}"></i>wyciąg, postój</span>` : ''}${tricks?.length ? '<span><i class="trick"></i>skok lub obrót</span>' : ''}</div>
       <div class="mapbox" id="mapBox">
         <div class="seg mapseg" role="group" aria-label="Tło mapy"${sim ? ' hidden' : ''}>${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}">${b.label}</button>`).join('')}</div>
         <div class="plot"><canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas><i class="spot" id="mapSpot" hidden></i>
@@ -898,11 +924,11 @@ const replayHtml = (sim) => `<h2>Powtórka${sim ? ' (symulacja)' : ''}</h2>
     </div>`;
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 /** One time cursor for the skis, the map and the chart. */
-function setupReplay(s, processed, analysis, track) {
+function setupReplay(s, processed, analysis, track, tricks) {
   const boots = s.devices.map((d, i) => ({ side: sideKey(d.side) ?? (i === 0 ? 'left' : 'right'), t: d.t, roll: processed[i].roll, pitch: processed[i].pitch, yaw: processed[i].yaw })).filter((b) => b.t.length > 1);
   const path = track ? estimatePath(track, boots) : null;
   const seek = (t) => replay?.seek(t);
-  const map = track ? setupMap($('#sessionDetail'), track, path, analysis.turns ?? [], seek) : null;
+  const map = track ? setupMap($('#sessionDetail'), track, path, analysis.turns ?? [], seek, tricks) : null;
   if (!boots.length) return;
   const pos = $('#rpPos'), play = $('#rpPlay'), head = $('#playhead'), plot = head.parentElement;
   const c0 = s.devices.reduce((a, d) => (d.t.length > a.length ? d.t : a), []), from = c0[0], span = c0[c0.length - 1] - from || 1;
@@ -939,7 +965,7 @@ function setupReplay(s, processed, analysis, track) {
  * seek = null: map of the running recording. It gets new data through update(), marks the last
  * position and shows a touched place for a few seconds.
  */
-function setupMap(root, track, pts, turns, seek) {
+function setupMap(root, track, pts, turns, seek, tricks = []) {
   const $ = (s) => root.querySelector(s), $$ = (s) => [...root.querySelectorAll(s)], following = !seek;
   const c = $('#trackMap'), read = $('#mapRead'), spot = $('#mapSpot');
   let segs, runs, kinds, edges, held = null, heldAt = 0;
@@ -985,7 +1011,7 @@ function setupMap(root, track, pts, turns, seek) {
     if (replay?.playing && !following) map.follow();
     read.textContent = p ? `${following && i === pts.length - 1 ? 'Teraz: ' : ''}${words(i)}` : 'Dotknij trasy, żeby przejść do tego miejsca.';
   };
-  const draw = (fit = true) => map.setTrack({ pts, origin: track.origin, kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }, fit);
+  const draw = (fit = true) => map.setTrack({ pts, origin: track.origin, spots: tricks.map((x) => idx(x.t0)), kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }, fit);
   const marks = () => $$('#runList .run-item').forEach((x, j) => x.setAttribute('aria-pressed', String(sel === runs[j])));
   const choose = (i) => {
     sel = sel === runs[i] ? null : runs[i];
@@ -1357,7 +1383,7 @@ if (native?.update) {
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
 renderCoachNote();
-const APP_BUILD = '2026-12-28d';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-29a';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

@@ -48,6 +48,8 @@ export class BootProcessor {
     this.lastT = tMs;
     const q = this.ahrs.update(v3.scale(gyrB, RAD), accB, dt);
     const e = this.ahrs.euler();
+    // the vertical in boot axes: third row of the attitude matrix
+    const zx = 2 * (q[1] * q[3] - q[0] * q[2]), zy = 2 * (q[2] * q[3] + q[0] * q[1]), zz = 1 - 2 * (q[1] * q[1] + q[2] * q[2]);
     return {
       t: tMs,
       q,
@@ -56,8 +58,10 @@ export class BootProcessor {
       accB,
       gyrB,
       g: v3.norm(accB),
-      // rotation about the vertical, deg/s (+ = to the left): third row of the attitude matrix
-      yawRate: 2 * (q[1] * q[3] - q[0] * q[2]) * gyrB[0] + 2 * (q[2] * q[3] + q[0] * q[1]) * gyrB[1] + (1 - 2 * (q[1] * q[1] + q[2] * q[2])) * gyrB[2],
+      // rotation about the vertical, deg/s (+ = to the left)
+      yawRate: zx * gyrB[0] + zy * gyrB[1] + zz * gyrB[2],
+      // vertical part of the acceleration, g: 1 at rest, about 0 in the air
+      up: zx * accB[0] + zy * accB[1] + zz * accB[2],
     };
   }
 }

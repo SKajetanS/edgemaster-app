@@ -1,6 +1,6 @@
 {
- "id": "2026-12-28d-1d3bb49",
- "note": "Szybsze ładowanie: zdjęcia satelitarne, lista przejazdów i otwieranie długich przejazdów.",
+ "id": "2026-12-29a-18bbebf",
+ "note": "skoki i obroty w zapisanych przejazdach",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -49,8 +49,8 @@
   },
   {
    "path": "algorithms/pipeline.js",
-   "size": 2120,
-   "sha256": "eb3b31950f6b1a64c8d0d5349d23a13d7656546234187990ca5cf34631dad413"
+   "size": 2319,
+   "sha256": "0777d9ae41871649d872dfdd811fd73680a77e14587858d62aa3205f7cddba20"
   },
   {
    "path": "algorithms/pistes.js",
@@ -78,9 +78,14 @@
    "sha256": "edceeeec28ee5c4db11978030b45b566629e28c9d0bd7a23ab06f708117e3397"
   },
   {
+   "path": "algorithms/tricks.js",
+   "size": 7633,
+   "sha256": "bcaeb7ef4daa43ca7318c52b8ca4d8b1c8ca26decb6b93815d173a75be4eac0f"
+  },
+  {
    "path": "css/app.css",
-   "size": 23074,
-   "sha256": "e8e3732f1443bd250df99c181a89dad25f528794e0bb4cc7c98989e371729277"
+   "size": 23261,
+   "sha256": "07cc005e9d2c6681adb2529c3ab5ee539837a27be3990d1466e37f2b8d35db90"
   },
   {
    "path": "fw/edgemaster-0.1.6.gbl",
@@ -94,8 +99,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 79318,
-   "sha256": "63619f0192ba1c3d8327c59d95059b64c48e29f639bb25adcfb55f90b8e30e4b"
+   "size": 82040,
+   "sha256": "57bba7d0c1989fa1445eb752469833502d31c19fd34a64c88628bbf7117971e0"
   },
   {
    "path": "js/boot3d.js",
@@ -124,8 +129,8 @@
   },
   {
    "path": "js/map.js",
-   "size": 15121,
-   "sha256": "40e145678470cfdd01f7eec8c9543a6df25696a0a8e18122cf28ac893f823ed4"
+   "size": 15510,
+   "sha256": "807a23b8b827f0a5294e5da1608450d2c7acd39289633fa672608e117285c54c"
   },
   {
    "path": "js/map3d.js",
@@ -175,7 +180,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "34801fe8992abf203f5b42a30a7f7b7c9ebb949a9ae3e889abdf1e91562aa531"
+   "sha256": "c7d68e527843f9e043f6406f65cf2a87f4e4fe315ffbc4ecf601dcd2538d5c80"
   }
  ]
 }
