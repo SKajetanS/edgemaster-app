@@ -32,7 +32,7 @@ export class TrackMap {
   }
   close() { this.closed = true; for (const v of this.cache.values()) v.busy?.abort?.(); this.cache.clear(); clearTimeout(this.late); clearTimeout(this.calm); clearTimeout(this.again); }
 
-  /** kind(i), edge(i): as in analyzeTrack() and per turn; spots: marked points (jumps); fit: show the whole part again */
+  /** kind(i), edge(i): as in analyzeTrack() and per turn; spots: marked points {i, kind}, a fall is filled, a hop is small; fit: show the whole part again */
   setTrack({ pts, origin, kind, edge, spots = [], from = 0, to = pts.length - 1 }, fit = true) {
     if (pts !== this.pts) {
       const w = this.xy = new Float64Array(pts.length * 2), [x0, y0] = toPx(origin.lat, origin.lon, 0), [xe] = toPx(...fromLocal(origin, 1000, 0), 0), k = (xe - x0) / 1000 / TILE;
@@ -221,11 +221,11 @@ export class TrackMap {
 
     const ink = '#0d2030';
     const dot = (i, fill) => { ctx.beginPath(); ctx.arc(X(i), Y(i), 5, 0, 7); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = fill === '#fff' ? ink : '#fff'; ctx.stroke(); };
-    for (const i of this.spots) {
+    for (const { i, kind } of this.spots) {
       if (i < from || i > to) continue;
-      const x = X(i), y = Y(i);
-      ctx.beginPath(); ctx.moveTo(x, y - 8); ctx.lineTo(x + 8, y); ctx.lineTo(x, y + 8); ctx.lineTo(x - 8, y); ctx.closePath();
-      ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = ink; ctx.stroke();
+      const x = X(i), y = Y(i), r = kind === 'hop' ? 5 : 8, fall = kind === 'fall';
+      ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+      ctx.fillStyle = fall ? ink : '#fff'; ctx.fill(); ctx.lineWidth = kind === 'hop' ? 2 : 2.5; ctx.strokeStyle = fall ? '#fff' : ink; ctx.stroke();
     }
     dot(from, '#fff');
     dot(to, ink);

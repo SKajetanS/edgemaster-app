@@ -62,6 +62,8 @@ export class BootProcessor {
       yawRate: zx * gyrB[0] + zy * gyrB[1] + zz * gyrB[2],
       // vertical part of the acceleration, g: 1 at rest, about 0 in the air
       up: zx * accB[0] + zy * accB[1] + zz * accB[2],
+      // cosine of the lean of the boot from the vertical: 1 upright, 0 on its side, -1 upside down
+      stand: zz,
     };
   }
 }

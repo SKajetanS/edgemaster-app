@@ -1,6 +1,6 @@
 {
- "id": "2026-12-29a-18bbebf",
- "note": "skoki i obroty w zapisanych przejazdach",
+ "id": "2026-12-30a-eccf69f",
+ "note": "male podskoki i upadki w zapisanych przejazdach",
  "plugins": [
   "BluetoothLe",
   "Filesystem",
@@ -49,8 +49,8 @@
   },
   {
    "path": "algorithms/pipeline.js",
-   "size": 2319,
-   "sha256": "0777d9ae41871649d872dfdd811fd73680a77e14587858d62aa3205f7cddba20"
+   "size": 2436,
+   "sha256": "375acc07d2bdf87760fb8564ecda091791bd59a5ab271ffce6598e4dd2a9d4c8"
   },
   {
    "path": "algorithms/pistes.js",
@@ -79,13 +79,13 @@
   },
   {
    "path": "algorithms/tricks.js",
-   "size": 7633,
-   "sha256": "bcaeb7ef4daa43ca7318c52b8ca4d8b1c8ca26decb6b93815d173a75be4eac0f"
+   "size": 10810,
+   "sha256": "ef95603bca61b4ff1ad48e5f5188531e58ccc60f06a0201bac91d32a74c40cce"
   },
   {
    "path": "css/app.css",
-   "size": 23261,
-   "sha256": "07cc005e9d2c6681adb2529c3ab5ee539837a27be3990d1466e37f2b8d35db90"
+   "size": 23320,
+   "sha256": "8dee53d326fa7dbb93f3a944b596dd49ad2574403ca3de1d955f51d30e7eb371"
   },
   {
    "path": "fw/edgemaster-0.1.6.gbl",
@@ -99,8 +99,8 @@
   },
   {
    "path": "js/app.js",
-   "size": 82040,
-   "sha256": "57bba7d0c1989fa1445eb752469833502d31c19fd34a64c88628bbf7117971e0"
+   "size": 82930,
+   "sha256": "8fd090a2071515e45c9d466d32e8f316f34b5d39113e9e7b4ffcc7a912abc1d6"
   },
   {
    "path": "js/boot3d.js",
@@ -129,8 +129,8 @@
   },
   {
    "path": "js/map.js",
-   "size": 15510,
-   "sha256": "807a23b8b827f0a5294e5da1608450d2c7acd39289633fa672608e117285c54c"
+   "size": 15658,
+   "sha256": "544b8fdb36b18c30e4c05d40de94cf8d301cc83201a86a8b8c947dde6bbd6567"
   },
   {
    "path": "js/map3d.js",
@@ -180,7 +180,7 @@
   {
    "path": "version.json",
    "size": 28,
-   "sha256": "c7d68e527843f9e043f6406f65cf2a87f4e4fe315ffbc4ecf601dcd2538d5c80"
+   "sha256": "43cf1495895e8a048bcd30d0bc1a6a0750bbd464ddba8264566d6751fa2d81e2"
   }
  ]
 }

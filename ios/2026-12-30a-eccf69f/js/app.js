@@ -687,16 +687,16 @@ function processSession(session) {
     const bp = new BootProcessor(d.cal ?? null);
     const n = d.seq.length;
     const roll = new Float32Array(n), pitch = new Float32Array(n), g = new Float32Array(n), yaw = new Float32Array(n);
-    const gx = new Float32Array(n), gy = new Float32Array(n), gm = new Float32Array(n), up = new Float32Array(n);
+    const gx = new Float32Array(n), gy = new Float32Array(n), gm = new Float32Array(n), up = new Float32Array(n), stand = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const s = rawToUnits(d.raw.subarray(i * 6, i * 6 + 6));
       const o = bp.push(d.t[i], s.acc, s.gyr);
       roll[i] = o.roll; pitch[i] = o.pitch; g[i] = o.g; yaw[i] = o.yawRate;
       if (d.cal) { gx[i] = o.gyrB[0]; gy[i] = o.gyrB[1]; }   // walking needs to know the axes of the boot
       gm[i] = Math.hypot(o.gyrB[0], o.gyrB[1], o.gyrB[2]);
-      up[i] = o.up;
+      up[i] = o.up; stand[i] = o.stand;
     }
-    return { roll, pitch, g, yaw, gx, gy, gm, up };
+    return { roll, pitch, g, yaw, gx, gy, gm, up, stand };
   });
   const track = analyzeTrack(session.gps);
   // runs with a track: angles to the snow instead of to the vertical (the CSV keeps the live ones)
@@ -712,7 +712,7 @@ function processSession(session) {
   const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: processed[i].gx, gy: processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);
   const exclude = notSkiing(track, act.segs), analysis = analyzeSession(boots, { exclude });
   let tricks = null;       // both boots needed, and to know where "down" is they must be calibrated
-  if (session.devices.every((d) => d.cal)) try { tricks = findTricks(session.devices.map((d, i) => ({ t: d.t, raw: d.raw, up: processed[i].up, yaw: processed[i].yaw })), track, exclude, ACC_LSB_G); } catch (e) { log(`Skoki i obroty: ${errText(e)}`); }
+  if (session.devices.every((d) => d.cal)) try { tricks = findTricks(session.devices.map((d, i) => ({ t: d.t, raw: d.raw, up: processed[i].up, yaw: processed[i].yaw, stand: processed[i].stand })), track, exclude, ACC_LSB_G); } catch (e) { log(`Skoki i obroty: ${errText(e)}`); }
   const sidecut = session.sidecut ?? readSidecut();
   const radii = turnRadii(analysis.turns ?? [], session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), track, sidecut);
   const flex = session.devices.map((d, i) => (processed[i].flex ? flexInTurns(analysis.turns ?? [], d.t, processed[i].flex) : null));
@@ -872,19 +872,22 @@ function activityHtml({ total }, track) {
   return `<h2>Przebieg, wskaźnik próbny</h2><div class="group metrics">${rows.map(([k, label]) => `<div class="metric"><span class="k">${label}</span><span class="v">${duration(total[k])}</span></div>`).join('')}</div>
     <p class="fine">Chodzenie jest rozpoznawane po ruchu butów na przemian, a zjazdy i wyciąg po GPS. Skręty są liczone tylko w zjazdach, a bez trasy wszędzie poza chodzeniem.</p>`;
 }
-/** Jumps and spins; from = start of the recording, so that the times are those of the replay. */
+/** Jumps, hops, spins and falls; from = start of the recording, so that the times are those of the replay. */
 function tricksHtml(tricks, from, m) {
   if (!tricks || (!tricks.length && !m?.turnCount)) return '';
   const ten = (v) => Math.round(Math.abs(v) / 10) * 10, s1 = (v) => fmt(v, 1).replace('.', ','), side = (v) => (v > 0 ? 'w lewo' : 'w prawo');
   const item = (x, i) => {
     const v = x.speed === null ? '' : `, ${kmh(x.speed)} km/h`, at = clock(x.t0 - from);
-    const [name, note, val, unit] = x.kind === 'spin' ? [`Obrót ${side(x.turn)} na śniegu`, `${s1((x.t1 - x.t0) / 1000)} s${v}`, `${ten(x.turn)}°`, 'obrót']
+    // the boots also lie on their sides when somebody stops and sits down: the speed tells which is likelier
+    const [name, note, val, unit] = x.kind === 'fall' ? [x.speed !== null && x.speed * 3.6 >= 12 ? 'Upadek' : 'Upadek albo siad na śniegu', `buty na boku${v ? `, wcześniej ${kmh(x.speed)} km/h` : ''}`, `${fmt(Math.max(1, (x.t1 - x.t0) / 1000))} s`, 'do podniesienia']
+      : x.kind === 'hop' ? ['Mały podskok', x.speed === null ? 'bez prędkości' : `${kmh(x.speed)} km/h`, `ok. ${s1(x.air)} s`, 'bez nacisku']
+      : x.kind === 'spin' ? [`Obrót ${side(x.turn)} na śniegu`, `${s1((x.t1 - x.t0) / 1000)} s${v}`, `${ten(x.turn)}°`, 'obrót']
       : x.spun ? [`Skok z obrotem ${side(x.turn)}`, `ok. ${s1(x.air)} s w powietrzu${v}, lądowanie po ok. ${ten(x.landed)}°`, `${ten(x.turn)}°`, 'cały obrót']
         : ['Skok', `ok. ${s1(x.air)} s w powietrzu${v}`, x.length === null ? '–' : `ok. ${fmt(x.length)} m`, 'długość'];
     return `<button class="run-item" data-trick="${i}"><span>${name}<span class="exp">${at}, ${note}</span></span><span class="v">${val}<span class="exp">${unit}</span></span></button>`;
   };
-  return `<h2>Skoki i obroty, wskaźnik próbny</h2>${tricks.length ? `<div class="group" id="trickList">${tricks.map(item).join('')}</div>
-    <p class="fine">Dotknij pozycji, żeby zobaczyć ją w powtórce. Czas w powietrzu jest liczony z ruchu butów, z dokładnością do ok. 0,1 s, a długość z tego czasu i prędkości telefonu. Małe podskoki, poniżej ok. 0,3 s, są pomijane.</p>` : '<p class="fine">Nie znaleziono skoków dłuższych niż ok. 0,3 s ani obrotów większych niż zwykły skręt.</p>'}`;
+  return `<h2>Skoki, obroty i upadki, wskaźnik próbny</h2>${tricks.length ? `<div class="group" id="trickList">${tricks.map(item).join('')}</div>
+    <p class="fine">Dotknij pozycji, żeby zobaczyć ją w powtórce. Czas w powietrzu jest liczony z ruchu butów, z dokładnością do ok. 0,1 s, a długość z tego czasu i prędkości telefonu. Mały podskok może być też mocnym odciążeniem nart między skrętami. Upadek jest rozpoznawany po butach leżących na boku przy prawie zerowej prędkości, więc szybkie podniesienie się może mu umknąć.</p>` : '<p class="fine">Nie znaleziono skoków, obrotów większych niż zwykły skręt ani upadków.</p>'}`;
 }
 const speedHtml = (track, r = track.runs) => `<div class="stats second">
       <div><span class="v">${kmh(track.maxSpeed)}<small> km/h</small></span><span class="k">maks. prędkość</span></div>
@@ -896,7 +899,7 @@ function trackHtml(track, s, tricks = null) {
   const sim = s.simulated || (s.devices.length > 0 && s.devices.every((d) => d.name?.startsWith('SIM-'))), r = track.runs;
   return `<h2>Trasa${sim ? ' (symulacja)' : ''}</h2>
     <div class="group pad">
-      <div class="map-key">${EDGE_STEPS.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join('')}${r.length && track.segs.length > r.length ? `<span><i style="background:${LIFT}"></i>wyciąg, postój</span>` : ''}${tricks?.length ? '<span><i class="trick"></i>skok lub obrót</span>' : ''}</div>
+      <div class="map-key">${EDGE_STEPS.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join('')}${r.length && track.segs.length > r.length ? `<span><i style="background:${LIFT}"></i>wyciąg, postój</span>` : ''}${tricks?.some((x) => x.kind !== 'fall') ? '<span><i class="trick"></i>skok lub obrót</span>' : ''}${tricks?.some((x) => x.kind === 'fall') ? '<span><i class="trick fall"></i>upadek</span>' : ''}</div>
       <div class="mapbox" id="mapBox">
         <div class="seg mapseg" role="group" aria-label="Tło mapy"${sim ? ' hidden' : ''}>${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}">${b.label}</button>`).join('')}</div>
         <div class="plot"><canvas id="trackMap" class="map" role="img" aria-label="Trasa przejazdu, kolor pokazuje największy kąt w skręcie"></canvas><i class="spot" id="mapSpot" hidden></i>
@@ -1011,7 +1014,7 @@ function setupMap(root, track, pts, turns, seek, tricks = []) {
     if (replay?.playing && !following) map.follow();
     read.textContent = p ? `${following && i === pts.length - 1 ? 'Teraz: ' : ''}${words(i)}` : 'Dotknij trasy, żeby przejść do tego miejsca.';
   };
-  const draw = (fit = true) => map.setTrack({ pts, origin: track.origin, spots: tricks.map((x) => idx(x.t0)), kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }, fit);
+  const draw = (fit = true) => map.setTrack({ pts, origin: track.origin, spots: tricks.map((x) => ({ i: idx(x.t0), kind: x.kind })), kind: (i) => (pick && (i < pick.a || i > pick.b) ? 'rest' : kinds[i]), edge: (i) => edges[i], from: sel ? idx(sel.t0) : 0, to: sel ? idx(sel.t1) : pts.length - 1 }, fit);
   const marks = () => $$('#runList .run-item').forEach((x, j) => x.setAttribute('aria-pressed', String(sel === runs[j])));
   const choose = (i) => {
     sel = sel === runs[i] ? null : runs[i];
@@ -1383,7 +1386,7 @@ if (native?.update) {
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
 renderCoachNote();
-const APP_BUILD = '2026-12-29a';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-30a';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {
