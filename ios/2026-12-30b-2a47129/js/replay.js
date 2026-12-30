@@ -47,9 +47,10 @@ export class Replay {
    *   path:  estimatePath() | null, edges: edge angle of the turn per path point, kinds: 'run'|'lift'|'rest' per path point, segs: track.segs
    *   onTime(t, {left, right, speed, i}): after every change of the cursor
    *   onPlay(playing)
+   *   rig: null = skis, {goofy} = snowboard; heading(t): direction of its nose from the direction of travel, rad
    */
-  constructor({ boots, path, edges, kinds, segs, onTime, onPlay }) {
-    Object.assign(this, { boots, path, edges, kinds, onTime, onPlay });
+  constructor({ boots, path, edges, kinds, segs, onTime, onPlay, rig = null, heading = null }) {
+    Object.assign(this, { boots, path, edges, kinds, onTime, onPlay, rig, heading });
     this.t0 = Math.min(...boots.map((b) => b.t[0]));
     this.t1 = Math.max(...boots.map((b) => b.t[b.t.length - 1]));
     this.t = this.t0;
@@ -58,6 +59,7 @@ export class Replay {
     const { box, view } = stage();
     this.box = box; this.view = view;
     view.showcase(false);
+    view.setRig(rig);
     // Skis lie on the snow, so their mean pitch is the slope: only the difference is drawn.
     if (path) for (const b of boots) { b.sum = new Float64Array(b.t.length + 1); for (let i = 0; i < b.t.length; i++) b.sum[i + 1] = b.sum[i] + b.pitch[i]; }
     // The grooming runs along each run (or lift) as a whole.
@@ -104,7 +106,7 @@ export class Replay {
   show() {
     const { view, t } = this, p = this.place(), out = { left: null, right: null, speed: p?.ok ? p.v : null, i: p?.i ?? null };
     const flat = p ? Math.min(1, Math.max(0, p.v - 1) / 2) : 0;
-    const yaw = p ? Math.atan2(Math.sin(p.dir - p.cam), Math.cos(p.dir - p.cam)) * flat : 0;
+    const yaw = p ? Math.atan2(Math.sin(p.dir - p.cam), Math.cos(p.dir - p.cam)) * flat + (this.heading?.(t) ?? 0) : this.heading?.(t) ?? 0;
     for (const b of this.boots) {
       const i = before(b.t, t), j = Math.min(i + 1, b.t.length - 1), span = b.t[j] - b.t[i];
       if (t < b.t[0] - GAP_MS || span > GAP_MS || t - b.t[i] > GAP_MS) { view.clear(b.side); continue; }
@@ -125,7 +127,7 @@ export class Replay {
     this.onTime(t, out);
   }
 
-  /** What was skied (two grooves) and what comes next (one line in the colours of the map). */
+  /** What was skied (two grooves, one from a snowboard) and what comes next (one line in the colours of the map). */
   strips(q) {
     const { path, edges, kinds } = this, c = Math.cos(q.cam), s = Math.sin(q.cam), out = [];
     const local = (p, i) => { const x = (p.x - q.x) * 100, y = (p.y - q.y) * 100; return [x * c + y * s, y * c - x * s, i]; };
@@ -143,9 +145,9 @@ export class Replay {
       const p = local(path[i], i), o = back[back.length - 1];
       if (Math.hypot(p[0] - o[0], p[1] - o[1]) > 15) back.push(p);
     }
-    if (back.length > 1) for (const side of [-1, 1]) {
+    if (back.length > 1) for (const side of this.rig ? [0] : [-1, 1]) {
       const off = back.map((p, i) => { const a = back[Math.max(0, i - 1)], b = back[Math.min(back.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [p[0] - ((b[1] - a[1]) / l) * 15 * side, p[1] + ((b[0] - a[0]) / l) * 15 * side]; });
-      out.push(strip(off, () => 3.5, () => [0.40, 0.55, 0.72, 0.75]));
+      out.push(strip(off, () => (this.rig ? 9 : 3.5), () => [0.40, 0.55, 0.72, 0.75]));
     }
     if (ahead.length > 1) out.push(strip(ahead, (p) => 5 + 0.0045 * Math.hypot(p[0], p[1]), (p) => {
       const e = edges[p[2]] ?? 0, r = Math.hypot(p[0], p[1]) / 100;

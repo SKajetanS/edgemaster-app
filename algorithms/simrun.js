@@ -7,6 +7,7 @@ import { ACC_LSB_G, GYR_LSB_DPS } from './pipeline.js';
 const G = 9.81, FS = 105, DT = 1 / FS;
 const rng = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const Rx = (a) => [[1, 0, 0], [0, Math.cos(a), -Math.sin(a)], [0, Math.sin(a), Math.cos(a)]];
+const Rz = (a) => [[Math.cos(a), -Math.sin(a), 0], [Math.sin(a), Math.cos(a), 0], [0, 0, 1]];
 const Ry = (a) => [[Math.cos(a), 0, Math.sin(a)], [0, 1, 0], [-Math.sin(a), 0, Math.cos(a)]];
 
 export const SIM_BASE = {
@@ -23,6 +24,7 @@ export const SIM_BASE = {
   lean: 1,                     // edge angle / angle of the forces (> 1: knees and hips bent into the turn)
   inner: 0,                    // deg less edge on the inner ski
   irregular: 0.12,
+  tailFirst: null,             // snowboard: [from, to] s ridden switch, with a half turn of 1 s at both ends
 };
 
 /** @returns {{devices, gps, truth, durationS}} devices and gps as in a stored session */
@@ -45,7 +47,8 @@ export function simulateRun(opt = {}, seed = 1) {
     const f = dir(hd), edge = -o.lean * Math.atan2(lat, G * Math.cos(a)) + o.inner * RAD * Math.max(0, side * Math.tanh(3 * s)) * side;
     const early = -Math.sign(s) * Math.sin(phase(t)) * Math.abs(s) * 2;
     const flex = (o.flex0 + o.flexSym * (Math.abs(s) - 0.6) + o.flexEarly * early - (side * o.flexOuter * s) / 2) * RAD * ramp(t);
-    return { R: m3.mul(m3.mul(m3.transpose([f, v3.cross(nrm, f), nrm]), Rx(edge)), Ry(flex)), edge, flex, vel: v3.scale(dir(psi(t)), speed(t)) };
+    const R = m3.mul(m3.mul(m3.transpose([f, v3.cross(nrm, f), nrm]), Rx(edge)), Ry(flex)), w = o.tailFirst, up = (x) => { const k = Math.max(0, Math.min(1, x + 0.5)); return k * k * (3 - 2 * k); };
+    return { R: w ? m3.mul(R, Rz(Math.PI * (up(t - w[0]) - up(t - w[1])))) : R, edge, flex, vel: v3.scale(dir(psi(t)), speed(t)) };
   };
   const truth = { t: new Float64Array(n), slope: new Float64Array(n), psi: new Float64Array(n), boots: [] };
   for (let i = 0; i < n; i++) { truth.t[i] = i * DT * 1000; truth.slope[i] = alpha(i * DT) * DEG; truth.psi[i] = psi(i * DT); }
@@ -84,7 +87,12 @@ export function simulateRun(opt = {}, seed = 1) {
 }
 
 /** The example in the app: 90 s with longer and shorter turns. Same shape as a stored session. */
-export function exampleSession() {
+export function exampleSession(board = false, stance = 'regular') {
+  if (board) {
+    const s = simulateRun({ length: 86, stand: 6, slope: 14, wave: 3, period: 6, vary: 1.2, heading: 42, v: 7.5, skid: 12, flex0: 0, flexSym: 0, flexEarly: 0, flexOuter: 0, cal: 1, irregular: 0.2, vibA: 0.2, vibG: 6, tailFirst: [52, 72] }, 7);
+    for (const d of s.devices) Object.assign(d.cal, { board: true, goofy: stance === 'goofy' });
+    return { id: 'example', simulated: true, sport: 'snowboard', stance, name: 'Przykładowy przejazd (symulacja)', startedAt: new Date().toISOString(), durationS: s.durationS, devices: s.devices, gps: s.gps, events: [] };
+  }
   const { devices, gps, durationS } = simulateRun({ length: 86, stand: 6, slope: 17, wave: 3, period: 4.8, vary: 1.2, heading: 36, v: 9, flexSym: 6, flexEarly: 4, inner: 5, cal: 1, irregular: 0.2, vibA: 0.2, vibG: 6 }, 7);
   return { id: 'example', simulated: true, name: 'Przykładowy przejazd (symulacja)', startedAt: new Date().toISOString(), durationS, devices, gps, events: [] };
 }

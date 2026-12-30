@@ -1,5 +1,5 @@
 // Voice coach: the voice, the saved sections and the link between live data and algorithms/coach.js.
-import { Coach, EXERCISES } from '../algorithms/coach.js';
+import { BOARD_EXERCISES, Coach, EXERCISES } from '../algorithms/coach.js';
 import { analyzeSession } from '../algorithms/skimetrics.js';
 
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -54,12 +54,14 @@ export class Voice {
 // ------------------------------------------------------------------ live link
 /** Lives as long as one recording. boots(): {left, right} rolling buffers {t, roll, acc} on the host time line. */
 export class LiveCoach {
-  constructor({ say, boots, onResult = () => {} }) {
+  /** toe: side of the toes on a snowboard, null on skis */
+  constructor({ say, boots, toe = null, onResult = () => {} }) {
     const last = {};
     for (const r of results.all()) last[r.section] = r.next;
     this.boots = boots; this.until = -Infinity; this.ticked = 0;
+    const { exercise } = settings.get();
     this.coach = new Coach({
-      sections: sections.all(), exercise: settings.get().exercise, last, say,
+      sections: sections.all(), exercise: (toe ? BOARD_EXERCISES : EXERCISES)[exercise] ? exercise : 'auto', last, say, toe,
       onResult: (r) => { results.add({ ...r, at: Date.now() }); onResult(r); },
     });
   }

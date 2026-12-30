@@ -32,19 +32,20 @@
 
         <div id="noSensors" class="empty">
           <h2>Połącz czujniki</h2>
-          <p>Zamocuj je na butach i miej telefon w pobliżu. Kąty nart pojawią się tutaj od razu po połączeniu.</p>
+          <p>Zamocuj je na butach i miej telefon w pobliżu. Kąty <span data-sport="ski">nart</span><span data-sport="board">deski</span> pojawią się tutaj od razu po połączeniu.</p>
         </div>
 
         <div id="angles" hidden>
           <div class="edges">
-            <div class="edge left"><span class="lbl">Lewa</span><span class="num"><span id="edgeL" class="val none">brak czujnika</span><span class="unit">°</span></span></div>
-            <div class="edge right"><span class="lbl">Prawa</span><span class="num"><span id="edgeR" class="val none">brak czujnika</span><span class="unit">°</span></span></div>
+            <div class="edge left"><span class="lbl" id="lblL">Lewa</span><span class="num"><span id="edgeL" class="val none">brak czujnika</span><span class="unit">°</span></span></div>
+            <div class="edge right"><span class="lbl" id="lblR">Prawa</span><span class="num"><span id="edgeR" class="val none">brak czujnika</span><span class="unit">°</span></span></div>
           </div>
           <div class="gauge" aria-hidden="true">
             <div class="half left"><i class="fill" id="fillL"></i><i class="peak" id="peakL" hidden></i></div>
             <div class="half right"><i class="fill" id="fillR"></i><i class="peak" id="peakR" hidden></i></div>
           </div>
           <div class="scale" aria-hidden="true"><span style="left:0%">80</span><span style="left:12.5%">60</span><span style="left:25%">40</span><span style="left:37.5%">20</span><span style="left:50%">0</span><span style="left:62.5%">20</span><span style="left:75%">40</span><span style="left:87.5%">60</span><span style="left:100%">80</span></div>
+          <p class="edge-name" data-sport="board">Krawędź: <b id="edgeName">–</b></p>
         </div>
 
         <div class="stats" id="liveStats">
@@ -65,7 +66,7 @@
           <canvas id="chartAcc" class="chart"></canvas>
           <div class="chart-label">Prędkość kątowa, °/s <i class="sx">x</i><i class="sy">y</i><i class="sz">z</i></div>
           <canvas id="chartGyr" class="chart"></canvas>
-          <p class="fine">Skręty w lewo / w prawo: <span id="stLR">0 / 0</span>. Próbki w nagraniu: <span id="stSamples">0</span>, braki: <span id="stMissing">0</span>.</p>
+          <p class="fine"><span data-sport="ski">Skręty w lewo / w prawo</span><span data-sport="board">Skręty na palcach / na piętach</span>: <span id="stLR">0 / 0</span>. Próbki w nagraniu: <span id="stSamples">0</span>, braki: <span id="stMissing">0</span>.</p>
         </details>
         <p class="fine">Kąt buta względem pionu, szacowany. Kreska na skali to największy kąt z ostatniej minuty.</p>
       </div>
@@ -104,14 +105,14 @@
 
       <h2>Odcinki do nauki</h2>
       <div id="secList"></div>
-      <p class="fine">Uwagi są próbne i nie sprawdził ich żaden instruktor. Trener porównuje skręty między sobą i jedną nartę z drugą. Nie widzi innych ludzi na stoku, nacisku na narty ani sylwetki. Słuchaj cicho i zostaw jedno ucho wolne.</p>
+      <p class="fine">Uwagi są próbne i nie sprawdził ich żaden instruktor. Trener porównuje skręty między sobą<span data-sport="ski"> i jedną nartę z drugą</span>. Nie widzi innych ludzi na stoku, nacisku ani sylwetki.<span data-sport="board"> Uwag dla snowboardzistów nikt jeszcze nie sprawdził na stoku.</span> Słuchaj cicho i zostaw jedno ucho wolne.</p>
     </section>
 
     <!-- CALIBRATION (opened from the sensors tab) -->
     <section id="tab-cal" class="tab page">
       <button class="link back" data-go="dev">Czujniki</button>
       <h1>Kalibracja</h1>
-      <p>Czujnik może być zamocowany pod dowolnym kątem. Kilka prostych ruchów wystarczy, żeby aplikacja rozpoznała, gdzie jest góra i gdzie dziób narty.</p>
+      <p>Czujnik może być zamocowany pod dowolnym kątem. Kilka prostych ruchów wystarczy, żeby aplikacja rozpoznała, gdzie jest góra i gdzie dziób <span data-sport="ski">narty</span><span data-sport="board">deski</span>.<span data-sport="board"> Zamocuj czujniki nisko na butach, bo zgięcie kostki dodaje się do kąta deski. Narty i snowboard mają osobne kalibracje.</span></p>
       <div class="group">
         <ol id="calSteps" class="steps"></ol>
         <div id="calPanel" class="cal-panel"></div>
@@ -131,10 +132,17 @@
       </div>
       <p id="btSupport" class="fine"></p>
 
-      <h2>Trasa i narty</h2>
+      <h2>Sprzęt</h2>
+      <div class="group metrics">
+        <div class="metric"><span class="k">Na czym jeździsz</span><div class="seg" id="gearSport" role="group" aria-label="Sprzęt"><button data-v="ski">Narty</button><button data-v="board">Snowboard</button></div></div>
+        <div class="metric" data-sport="board"><span class="k">Noga z przodu<span class="exp" id="stanceNote"></span></span><div class="seg" id="gearStance" role="group" aria-label="Noga z przodu"><button data-v="regular">Lewa</button><button data-v="goofy">Prawa</button></div></div>
+      </div>
+      <p class="fine" data-sport="board">Tryb snowboardowy jest próbny: powstał na obliczonych przejazdach, bez ani jednego nagrania z prawdziwej deski.</p>
+
+      <h2>Trasa i <span data-sport="ski">narty</span><span data-sport="board">deska</span></h2>
       <div class="group metrics">
         <label class="metric"><span class="k">Zapisuj trasę (GPS)<span class="exp" id="gpsNote">tylko w czasie nagrywania</span></span><input type="checkbox" class="switch" id="gpsOn"></label>
-        <label class="metric"><span class="k">Promień narty<span class="exp">nadruk na narcie, np. R 14 m</span></span><span class="v"><input type="text" inputmode="decimal" id="sidecut" class="num-in" placeholder="–" maxlength="4" autocomplete="off"> m</span></label>
+        <label class="metric"><span class="k"><span data-sport="ski">Promień narty<span class="exp">nadruk na narcie, np. R 14 m</span></span><span data-sport="board">Promień deski<span class="exp">w danych producenta, np. 7,8 m</span></span></span><span class="v"><input type="text" inputmode="decimal" id="sidecut" class="num-in" placeholder="–" maxlength="4" autocomplete="off"> m</span></label>
       </div>
       <button id="btnGpsTest" class="btn wide" hidden>Sprawdź GPS</button>
       <button id="btnLocSet" class="btn wide" hidden>Otwórz ustawienia lokalizacji</button>

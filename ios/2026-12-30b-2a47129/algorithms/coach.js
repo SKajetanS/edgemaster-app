@@ -51,13 +51,13 @@ export function placeOn(section, fix) {
 const L = (t) => t.dir === 'left';
 const both = (t) => (t.maxEdgeL + t.maxEdgeR) / 2;
 const inner = (t) => (L(t) ? t.maxEdgeL : t.maxEdgeR), outer = (t) => (L(t) ? t.maxEdgeR : t.maxEdgeL);
-/** Numbers of one group of turns; null where there is too little for them. */
-export function measure(turns) {
+/** Numbers of one group of turns; null where there is too little for them. toe: side of the toes on a snowboard. */
+export function measure(turns, toe = null) {
   const l = turns.filter(L), r = turns.filter((t) => !L(t)), two = turns.filter((t) => Number.isFinite(t.maxEdgeL) && Number.isFinite(t.maxEdgeR));
   const dur = turns.map((t) => t.duration), sides = l.length >= 3 && r.length >= 3, m = turns.length ? mean(dur) : null;
   const lag = turns.map((t) => t.edgeLagMs).filter(Number.isFinite).map(Math.abs);
   const edge = (t) => (Number.isFinite(t.maxEdgeL) && Number.isFinite(t.maxEdgeR) ? both(t) : t.maxEdgeL ?? t.maxEdgeR);
-  return {
+  const o = {
     n: turns.length,
     dur: m,
     edge: turns.length ? mean(turns.map(edge)) : null,
@@ -67,6 +67,9 @@ export function measure(turns) {
     skis: two.length >= 4 ? median(two.map((t) => outer(t) - inner(t))) : null,   // deg, + = inner ski flatter
     lag: lag.length >= 4 ? median(lag) : null,                                    // ms between the two edge changes
   };
+  if (!toe) return o;
+  const s = toe === 'left' ? 1 : -1;
+  return { ...o, edgeToe: sides ? s * o.edgeSides : null, timeToe: sides ? s * o.timeSides : null };   // + = more, longer on the toes
 }
 
 // ------------------------------------------------------------------ exercises
@@ -110,16 +113,38 @@ export const EXERCISES = {
     result: (m) => (m.lag === null ? '' : `Między nartami przy zmianie krawędzi: ${(Math.round(m.lag / 50) * 0.05).toFixed(2).replace('.', ',')} sekundy.`),
   },
 };
+/**
+ * The same for a snowboard. One foot against the other is left out: the front foot leading into a turn
+ * is good technique there. The edge may differ more than between two ski turns, because the ankle adds
+ * to the angle on the toes. The limits are not taken from any ride.
+ */
+export const BOARD_EXERCISES = {
+  edges: {
+    title: 'Równe skręty na palcach i na piętach',
+    intro: 'Ćwiczenie: palce i pięty po równo. Rób takie same skręty na obu krawędziach.',
+    excess: (m) => (m.edgeToe === null ? null : Math.max(Math.abs(m.edgeToe) / Math.max(10, 0.3 * m.edge), Math.abs(m.timeToe) / 32)),
+    cue: (m) => {
+      if (Math.abs(m.edgeToe) / Math.max(10, 0.3 * m.edge) >= Math.abs(m.timeToe) / 32) return m.edgeToe > 0
+        ? ['Na piętach deska leży bardziej płasko. Ugnij kolana i unieś palce.', 'Pięty nadal płasko. Usiądź niżej i podciągnij palce do góry.']
+        : ['Na palcach deska leży bardziej płasko. Pochyl kolana mocniej w stronę palców.', 'Palce nadal płasko. Kolana i biodra bliżej śniegu.'];
+      return m.timeToe > 0
+        ? ['Skręty na piętach są krótsze. Na piętach poczekaj chwilę dłużej.', 'Pięty nadal za krótko. Dokończ ten skręt spokojnie.']
+        : ['Skręty na palcach są krótsze. Na palcach poczekaj chwilę dłużej.', 'Palce nadal za krótko. Dokończ ten skręt spokojnie.'];
+    },
+    result: (m) => (m.edgeToe === null ? '' : `Różnica między palcami a piętami: ${deg(m.edgeToe)}.`),
+  },
+  rhythm: EXERCISES.rhythm,
+};
 const plural = (n, a, b, c) => (n === 1 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 const deg = (v) => { const n = Math.round(Math.abs(v)); return `${n} ${plural(n, 'stopień', 'stopnie', 'stopni')}`; };
 const pct = (v) => { const n = Math.round(Math.abs(v)); return `${n} ${plural(n, 'procent', 'procent', 'procent')}`; };
 const PRAISE = ['Lepiej. Tak trzymaj.', 'Dobrze, jest równiej.', 'O to chodzi. Jeszcze kilka takich.'];
 
 /** The exercise that is furthest over its limit; `keep` wins a close race. */
-export function weakest(m, keep = null) {
+export function weakest(m, keep = null, list = EXERCISES) {
   let best = null, top = 0;
-  for (const [k, e] of Object.entries(EXERCISES)) { const x = (e.excess(m) ?? 0) * (k === keep ? 1.15 : 1); if (x > top) { top = x; best = k; } }
-  return best ? { key: best, excess: EXERCISES[best].excess(m) } : null;
+  for (const [k, e] of Object.entries(list)) { const x = (e.excess(m) ?? 0) * (k === keep ? 1.15 : 1); if (x > top) { top = x; best = k; } }
+  return best ? { key: best, excess: list[best].excess(m) } : null;
 }
 
 // ------------------------------------------------------------------ the coach
@@ -129,8 +154,9 @@ export function weakest(m, keep = null) {
  * onResult({section, exercise, before, after, turns, at})
  */
 export class Coach {
-  constructor({ sections, exercise = 'auto', say, onResult = () => {}, last = {} }) {
-    Object.assign(this, { sections, exercise, say, onResult, lastWeak: last });
+  /** toe: side of the toes, only on a snowboard */
+  constructor({ sections, exercise = 'auto', say, onResult = () => {}, last = {}, toe = null }) {
+    Object.assign(this, { sections, exercise, say, onResult, lastWeak: last, toe, list: toe ? BOARD_EXERCISES : EXERCISES });
     this.run = null; this.near = new Map(); this.told = new Map(); this.fix = null; this.climb = [];
   }
 
@@ -163,9 +189,9 @@ export class Coach {
     }
   }
   /** The announced exercise is the one that is coached; null = look first, then choose. */
-  _planned(s) { const k = this.exercise === 'auto' ? this.lastWeak[s.id] : this.exercise; return EXERCISES[k] ? k : null; }
+  _planned(s) { const k = this.exercise === 'auto' ? this.lastWeak[s.id] : this.exercise; return this.list[k] ? k : null; }
   _intro(s) {
-    return EXERCISES[this._planned(s)]?.intro ?? 'Jedź po swojemu, najpierw popatrzę.';
+    return this.list[this._planned(s)]?.intro ?? 'Jedź po swojemu, najpierw popatrzę.';
   }
 
   _inside(f) {
@@ -186,13 +212,13 @@ export class Coach {
     const fresh = r.turns.length - r.used;
     if (fresh < r.wait || now - r.say < COACH.pauseMs || this.v < COACH.minV || this.v > COACH.maxV) return;
     // before the first word: everything so far; afterwards only turns made since then
-    const m = measure(r.turns.slice(-Math.min(COACH.window, fresh)));
+    const m = measure(r.turns.slice(-Math.min(COACH.window, fresh)), this.toe);
     if (!r.ex) {
-      const w = weakest(m);
+      const w = weakest(m, null, this.list);
       r.ex = w && w.excess >= 1 ? w.key : null;
       if (!r.ex) { r.before ??= m; r.cues++; this._say(now, r.cues === 1 ? 'Na razie dobrze. Jedź tak dalej.' : null, 'praise'); return; }
     }
-    const e = EXERCISES[r.ex], x = e.excess(m);
+    const e = this.list[r.ex], x = e.excess(m);
     if (x === null) return;
     r.before ??= m;
     if (x >= 1) {
@@ -220,13 +246,13 @@ export class Coach {
     this.run = null; this.near.clear();
     if (why === 'end' || n >= 8) this.told.delete(r.s.id);         // the next pass is announced again
     if (n < 6) { if (why === 'end') this.say('Koniec odcinka. Za mało skrętów, żeby coś powiedzieć.', 'end'); return; }
-    const all = measure(r.turns), half = r.turns.slice(-Math.max(5, n >> 1)), after = measure(half), w = weakest(all);
-    const key = r.ex ?? w?.key ?? 'sides', e = EXERCISES[key];
+    const all = measure(r.turns, this.toe), half = r.turns.slice(-Math.max(5, n >> 1)), after = measure(half, this.toe), w = weakest(all, null, this.list);
+    const key = r.ex ?? w?.key ?? Object.keys(this.list)[0], e = this.list[key];
     const x0 = r.before ? e.excess(r.before) : null, x1 = e.excess(after);
     const change = x0 === null || x1 === null || n < 16 ? '' : x1 < x0 - 0.35 ? ' Pod koniec było lepiej niż na początku.' : x1 > x0 + 0.35 ? ' Na początku było lepiej niż pod koniec.' : '';
     const next = w && w.excess >= 1 ? w.key : null;
     this.lastWeak = { ...this.lastWeak, [r.s.id]: next };
-    this.say(`Koniec odcinka. ${n} ${plural(n, 'skręt', 'skręty', 'skrętów')}. ${e.result(all)}${change}${next && next !== key && this.exercise === 'auto' ? ` Następnym razem: ${EXERCISES[next].title.toLowerCase()}.` : ''}`, 'end');
+    this.say(`Koniec odcinka. ${n} ${plural(n, 'skręt', 'skręty', 'skrętów')}. ${e.result(all)}${change}${next && next !== key && this.exercise === 'auto' ? ` Następnym razem: ${this.list[next].title.toLowerCase()}.` : ''}`, 'end');
     this.onResult({ section: r.s.id, exercise: key, turns: n, why, all, next });
   }
 }

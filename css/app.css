@@ -303,3 +303,11 @@ details[open] > summary::after { transform: translateY(5px) rotate(-135deg); }
 
 @media (max-width: 350px) { :root { --pad: 16px; } .edge .val { font-size: 64px; } h1 { font-size: 30px; } .rp-bar { gap: 8px; } .rp-bar .seg button { min-width: 38px; padding: 0 4px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ------------------------------------------------ skis or snowboard */
+body:not(.board) [data-sport="board"], body.board [data-sport="ski"] { display: none !important; }
+.edge-name { margin: 10px 0 0; text-align: center; color: var(--dim); font-size: 15px; }
+.edge-name b { color: var(--ink); font-weight: 650; }
+.metric .seg { flex: none; }
+.metric .seg button { min-width: 0; padding: 0 14px; font-size: 16px; }
+.metric .seg button.on { background: var(--ink); }

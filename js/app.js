@@ -6,7 +6,7 @@ import { TrackMap, EDGE_STEPS, LIFT } from './map.js';
 import { BASES } from './tiles.js';
 import { openMap3d } from './map3d.js';
 import { EXERCISES, LiveCoach, Voice, results, sections, settings } from './coach.js';
-import { COACH, makeSection } from '../algorithms/coach.js';
+import { BOARD_EXERCISES, COACH, makeSection } from '../algorithms/coach.js';
 import { fromLocal } from '../algorithms/maptiles.js';
 import { analyzeTrack, notSkiing, turnRadii } from '../algorithms/gps.js';
 import { estimatePath } from '../algorithms/path.js';
@@ -21,6 +21,7 @@ import { hostNow } from '../algorithms/timesync.js';
 import { analyzeSession, METRIC_INFO } from '../algorithms/skimetrics.js';
 import * as cal from '../algorithms/calibration.js';
 import { activities } from '../algorithms/activity.js';
+import { boardSummary, boardTurns, forStance, toeSide, wayWithoutFlips } from '../algorithms/snowboard.js';
 import { findTricks } from '../algorithms/tricks.js';
 import { ODR_HZ, inspectGbl, SIDE, STATE, PRODUCT_ID } from '../protocol/protocol.js';
 
@@ -30,6 +31,15 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const sideKey = (s) => (s === SIDE.LEFT ? 'left' : s === SIDE.RIGHT ? 'right' : null);
 
+/** Skis or a snowboard, chosen by the user; a stored ride keeps its own. */
+const gear = {
+  get board() { return localStorage.getItem('em.sport') === 'board'; },
+  get stance() { return localStorage.getItem('em.stance') === 'goofy' ? 'goofy' : 'regular'; },
+  get goofy() { return this.stance === 'goofy'; },
+  get exercises() { return this.board ? BOARD_EXERCISES : EXERCISES; },
+  sidecutKey: () => (gear.board ? 'sidecut:board' : 'sidecut'),
+};
+const ALL_EXERCISES = { ...EXERCISES, ...BOARD_EXERCISES };
 function newCount(from) { return { from, until: 0, left: 0, right: 0, g: 0, turns: [], yaw: { left: { t: [], yaw: [] }, right: { t: [], yaw: [] } }, at: 0 }; }
 const state = {
   devices: [],                 // EdgeMasterDevice | SimDevice
@@ -86,6 +96,7 @@ const chartAcc = new StripChart($('#chartAcc'), { series: accColors.map((c, i) =
 const chartGyr = new StripChart($('#chartGyr'), { series: accColors.map((c, i) => ({ label: 'xyz'[i], color: c })), range: [-200, 200], unit: '°/s' });
 const view = new BootView($('#boot3d'), () => { const t = $('.stage-top'); return t.offsetTop + t.offsetHeight; });
 view.showcase(true);
+view.setRig(gear.board ? { goofy: gear.goofy } : null);
 $$('#chartSide button').forEach((b) => b.addEventListener('click', () => {
   state.chartSide = b.dataset.side;
   $$('#chartSide button').forEach((x) => x.classList.toggle('on', x === b));
@@ -104,10 +115,13 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // ---------------------------------------------------------------- calibration storage
-function loadCal(uid) {
-  try { return JSON.parse(localStorage.getItem(`cal:${uid}`)); } catch { return null; }
+// The axes of a ski and of a snowboard are different, so each has its own calibration. The sensor
+// keeps only the last one, the phone keeps both.
+const calKey = (uid, board) => `cal:${uid}${board ? ':board' : ''}`;
+function loadCal(uid, board = gear.board) {
+  try { return JSON.parse(localStorage.getItem(calKey(uid, board))); } catch { return null; }
 }
-function saveCal(uid, c) { localStorage.setItem(`cal:${uid}`, JSON.stringify(c)); }
+function saveCal(uid, c) { localStorage.setItem(calKey(uid, c.board), JSON.stringify(c)); }
 
 // ---------------------------------------------------------------- devices
 /** The sensor has not moved for minutes and stopped measuring; it goes on by itself (fw 0.1.6). */
@@ -132,10 +146,13 @@ async function addDevice(dev) {
   // calibration: device blob first (travels with the sensor), else local copy
   let c = null;
   try { c = cal.unpackCalibration(await dev.readCalibration()); } catch { /* old fw */ }
-  if (!c || !cal.isRotation(c.R, 1e-2)) c = loadCal(dev.id);
-  dev.calibration = c && cal.isRotation(c.R, 1e-2) ? c : null;
-  if (dev.side === 0 && dev.calibration?.side) {
-    try { await dev.setSide(dev.calibration.side); } catch { /* keep unassigned */ }
+  if (c && !cal.isRotation(c.R, 1e-2)) c = null;
+  if (c && !(loadCal(dev.id, c.board)?.time > c.time)) saveCal(dev.id, c);
+  const side = c?.side;
+  if (!c || !!c.board !== gear.board) c = loadCal(dev.id);
+  dev.calibration = c && cal.isRotation(c.R, 1e-2) ? forStance(c, gear.stance) : null;
+  if (dev.side === 0 && (dev.calibration?.side || side)) {
+    try { await dev.setSide(dev.calibration?.side || side); } catch { /* keep unassigned */ }
   }
   state.proc.set(dev.id, new BootProcessor(dev.calibration));
   state.live.set(dev.id, { t: [], roll: [], acc: [[], [], []] });
@@ -378,6 +395,7 @@ function onPacket(dev, pkt) {
     el.classList.remove('none');
     el.textContent = Math.abs(out.roll).toFixed(0);
     $(`#fill${S}`).style.transform = `scaleX(${gauge(out.roll).toFixed(3)})`;
+    if (gear.board) $('#edgeName').textContent = Math.abs(out.roll) < 5 ? 'płasko' : (out.roll > 0) === (toeSide(gear.stance) === 'right') ? 'palce' : 'pięty';
   }
 }
 
@@ -452,7 +470,7 @@ setInterval(() => {
   if (!countTurns(boots)) return;
   const c = state.count;
   $('#stTurns').textContent = c.left + c.right;
-  $('#stLR').textContent = `${c.left} / ${c.right}`;
+  $('#stLR').textContent = gear.board && !gear.goofy ? `${c.right} / ${c.left}` : `${c.left} / ${c.right}`;   // board: toes / heels
   $('#stG').textContent = c.g ? c.g.toFixed(1) : '–';
 }, 2000);
 
@@ -491,11 +509,11 @@ $('#gpsOn').addEventListener('change', () => {
   localStorage.setItem('gps', $('#gpsOn').checked ? 'on' : 'off');
   if (!$('#gpsOn').checked) gps.stop(); else if (state.recorder.active) startGps();
 });
-$('#sidecut').value = localStorage.getItem('sidecut') ?? '';
+$('#sidecut').value = localStorage.getItem(gear.sidecutKey()) ?? '';
 $('#sidecut').addEventListener('change', () => {
   const v = readSidecut();
   $('#sidecut').value = v === null ? '' : String(v).replace('.', ',');
-  if (v === null) localStorage.removeItem('sidecut'); else localStorage.setItem('sidecut', $('#sidecut').value);
+  if (v === null) localStorage.removeItem(gear.sidecutKey()); else localStorage.setItem(gear.sidecutKey(), $('#sidecut').value);
 });
 // Asks for the permission and looks for one position, so that this need not wait for the slope.
 $('#btnGpsTest').hidden = !phoneGps;
@@ -537,7 +555,7 @@ function startCoach() {
     : !gps.on ? 'Trener nie działa bez lokalizacji.'
       : state.devices.some((d) => !d.calibration) ? 'Trener nie działa bez kalibracji czujników.' : null;
   if (why) { say(why); return; }
-  live = new LiveCoach({ say, boots: liveBoots });
+  live = new LiveCoach({ say, boots: liveBoots, toe: gear.board ? toeSide(gear.stance) : null });
   say('Trener włączony.');
 }
 function renderCoachNote() {
@@ -545,13 +563,13 @@ function renderCoachNote() {
   $('#coachNote').textContent = !settings.get().on ? 'wyłączony' : n ? `włączony, odcinki: ${n}` : 'włączony, dodaj odcinek do nauki';
 }
 function renderCoach() {
-  const o = settings.get();
+  const o = settings.get(), list = gear.exercises, chosen = list[o.exercise] ? o.exercise : 'auto';
   $('#coachOn').checked = o.on;
   $('#voiceNote').textContent = !voice.engine ? 'Ta przeglądarka nie ma głosu.'
     : voice.locked ? 'Głos ma działać także przy zablokowanym telefonie.'
       : native ? 'Teraz trener mówi tylko przy włączonym ekranie. Przy zablokowanym telefonie będzie mówił po instalacji aplikacji 0.4.0 z komputera.' : 'Przeglądarka mówi tylko wtedy, gdy strona jest na ekranie.';
-  $('#exList').innerHTML = [['auto', { title: 'Dobierz do mojej jazdy' }], ...Object.entries(EXERCISES)]
-    .map(([k, e]) => `<button class="radio" role="radio" aria-checked="${k === o.exercise}" data-ex="${k}">${e.title}</button>`).join('');
+  $('#exList').innerHTML = [['auto', { title: 'Dobierz do mojej jazdy' }], ...Object.entries(list)]
+    .map(([k, e]) => `<button class="radio" role="radio" aria-checked="${k === chosen}" data-ex="${k}">${e.title}</button>`).join('');
   $$('#exList .radio').forEach((b) => b.addEventListener('click', () => { settings.set({ exercise: b.dataset.ex }); renderCoach(); }));
   const all = sections.all(), log = results.all(), box = $('#secList');
   if (!all.length) { box.innerHTML = '<p>Nie ma jeszcze żadnego. Otwórz przejazd na karcie „Przejazdy” i pod mapą trasy wybierz „Dodaj odcinek do nauki”. Najlepszy jest szeroki, łagodny i pusty.</p>'; return; }
@@ -563,7 +581,7 @@ function renderCoach() {
     $('b', el).textContent = s.name;
     const [a, b] = $$('.exp', el);
     a.textContent = `${fmt(s.len)} m${s.slope === null ? '' : `, średnio ${fmt(s.slope)}°`}`;
-    b.textContent = last ? `Ostatnio: ${last.turns} ${turnsWord(last.turns)}. ${EXERCISES[last.exercise].result(last.all)}` : 'Jeszcze bez ćwiczeń';
+    b.textContent = last ? `Ostatnio: ${last.turns} ${turnsWord(last.turns)}. ${ALL_EXERCISES[last.exercise].result(last.all)}` : 'Jeszcze bez ćwiczeń';
     $('button', el).addEventListener('click', () => { if (!confirm(`Usunąć odcinek „${s.name}” razem z jego wynikami?`)) return; sections.remove(s.id); renderCoach(); renderCoachNote(); });
     box.firstElementChild.append(el);
   }
@@ -607,6 +625,9 @@ function showRecording(on) {
 }
 async function storeSession(session) {
   session.sidecut = readSidecut();
+  // the axes decide: a ride left over from before a change of the setting stays what it was
+  const c = session.devices.find((d) => d.cal)?.cal;
+  if (c ? c.board : gear.board) Object.assign(session, { sport: 'snowboard', stance: c ? (c.goofy ? 'goofy' : 'regular') : gear.stance });
   try { processAndSummarise(session); } catch (e) { log(`Analiza sesji: ${errText(e)}`); }  // never lose raw data
   try { await sessionsDb.save(session); } catch (e) { state.recorder.pending = true; throw e; }  // journal kept, retried
   await state.recorder.clearJournal();
@@ -683,6 +704,7 @@ $('#btnRecord').addEventListener('click', async () => {
 
 /** Runs the fusion + metrics over a whole session; returns per-device processed arrays. */
 function processSession(session) {
+  const board = session.sport === 'snowboard';
   const processed = session.devices.map((d) => {
     const bp = new BootProcessor(d.cal ?? null);
     const n = d.seq.length;
@@ -701,7 +723,9 @@ function processSession(session) {
   const track = analyzeTrack(session.gps);
   // runs with a track: angles to the snow instead of to the vertical (the CSV keeps the live ones)
   let snow = null;
-  try { snow = snowAngles(session.devices, processed, track); } catch (e) { log(`Kąty względem śniegu: ${errText(e)}`); }
+  // Not for a snowboard: it assumes that the board points where the rider goes, which side-slipping
+  // and switch do not fulfil. Its angles stay relative to the vertical.
+  if (!board) try { snow = snowAngles(session.devices, processed, track); } catch (e) { log(`Kąty względem śniegu: ${errText(e)}`); }
   snow?.boots.forEach((b, i) => { if (b) Object.assign(processed[i], { live: { roll: processed[i].roll, pitch: processed[i].pitch }, ...b }); });
   const boots = {};
   session.devices.forEach((d, i) => {
@@ -709,14 +733,26 @@ function processSession(session) {
     const n = d.t.length, acc = [0, 1, 2].map((k) => { const a = new Float32Array(n); for (let j = 0; j < n; j++) a[j] = d.raw[j * 6 + k] * ACC_LSB_G; return a; });
     boots[sk] = { t: d.t, roll: processed[i].roll, acc };
   });
-  const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: processed[i].gx, gy: processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);
+  const act = activities(session.devices.map((d, i) => ({ t: d.t, gx: board ? processed[i].gy : processed[i].gx, gy: board ? processed[i].gx : processed[i].gy, gm: processed[i].gm, g: processed[i].g })), track);   // the feet stand across the board: swinging them forwards turns them about its long axis
   const exclude = notSkiing(track, act.segs), analysis = analyzeSession(boots, { exclude });
   let tricks = null;       // both boots needed, and to know where "down" is they must be calibrated
   if (session.devices.every((d) => d.cal)) try { tricks = findTricks(session.devices.map((d, i) => ({ t: d.t, raw: d.raw, up: processed[i].up, yaw: processed[i].yaw, stand: processed[i].stand })), track, exclude, ACC_LSB_G); } catch (e) { log(`Skoki i obroty: ${errText(e)}`); }
-  const sidecut = session.sidecut ?? readSidecut();
+  // snowboarders sit down on the snow all the time: only what happened at some speed is called a fall
+  if (board) tricks = tricks?.filter((x) => x.kind !== 'fall' || x.speed * 3.6 >= 12) ?? null;
+  const sidecut = session.sidecut ?? (board === gear.board ? readSidecut() : null);
   const radii = turnRadii(analysis.turns ?? [], session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), track, sidecut);
   const flex = session.devices.map((d, i) => (processed[i].flex ? flexInTurns(analysis.turns ?? [], d.t, processed[i].flex) : null));
-  return { processed, analysis, track, radii, sidecut, snow, flex, act, tricks };
+  let ride = null;         // snowboard: which edge, which end first
+  if (board) {
+    const feet = session.devices.map((d, i) => ({ t: d.t, yaw: processed[i].yaw })), stance = session.stance ?? 'regular', on = feet.filter((f) => f.t.length > 1);
+    const parts = boardTurns(analysis.turns ?? [], on, stance);
+    if (on.length) {
+      const way = wayWithoutFlips(on, parts);
+      on.forEach((f, k) => { processed[feet.indexOf(f)].way = way.yaw[k]; });
+      ride = { stance, parts, heading: way.heading, ...(analysis.ok ? boardSummary(analysis.turns, analysis.summary, stance) : {}) };
+    }
+  }
+  return { processed, analysis, track, radii, sidecut, snow, flex, act, tricks, ride };
 }
 function processAndSummarise(session) {
   const { analysis, track } = processSession(session);
@@ -745,7 +781,7 @@ async function renderSessions() {
     }
     const sum = fresh[s.id] ?? s.summary, n = sum?.turnCount, el = document.createElement('button');
     el.className = 'session-item';
-    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}${sum?.maxSpeed > 1 ? `, ${kmh(sum.maxSpeed)} km/h` : ''}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
+    el.innerHTML = `<span class="t">${w.time}</span><span class="d">${duration(s.durationS)}${sum?.maxSpeed > 1 ? `, ${kmh(sum.maxSpeed)} km/h` : ''}${s.sport === 'snowboard' ? ', snowboard' : ''}</span><span class="n">${n ?? '–'} <small>${turnsWord(n ?? 0)}</small></span>`;
     el.addEventListener('click', () => openSession(s.id, el));
     group.appendChild(el);
   }
@@ -754,7 +790,7 @@ async function renderSessions() {
 /** Entry at the end of the list: a made-up run, computed when it is opened and never stored. */
 function addExample(list) {
   list.insertAdjacentHTML('beforeend', '<h2>Przykład</h2><div class="group"><button class="line-btn" id="btnExample"><span>Przykładowy przejazd<span class="exp">symulacja z programu, nie prawdziwa jazda</span></span></button></div>');
-  $('#btnExample').addEventListener('click', () => showSession(exampleSession()));
+  $('#btnExample').addEventListener('click', () => showSession(exampleSession(gear.board, gear.stance)));
 }
 const duration = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`);
 const turnsWord = (n) => (n === 1 ? 'skręt' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'skręty' : 'skrętów');
@@ -790,25 +826,31 @@ async function openSession(id, el) {
 let opening = false;
 /** A stored session, or the made-up example, which is not in the database. */
 function showSession(s) {
-  const { processed, analysis, track, radii, sidecut, snow, flex, act, tricks } = processSession(s);
+  const { processed, analysis, track, radii, sidecut, snow, flex, act, tricks, ride } = processSession(s), board = s.sport === 'snowboard';
   if (!s.simulated && analysis.ok) counted.set(s.id, { turnCount: analysis.summary.turnCount, maxSpeed: track?.maxSpeed ?? null });
   const det = $('#sessionDetail');
   $('#sessionList').hidden = true;
   det.hidden = false;
   const m = analysis.ok ? analysis.summary : null;
   const rows = m ? [
-    ['Skręty w lewo / w prawo', `${m.leftTurns} / ${m.rightTurns}`, 'turnCount'],
+    board ? ['Skręty na palcach / na piętach', `${ride.toeTurns} / ${ride.heelTurns}`, 'turnCount'] : ['Skręty w lewo / w prawo', `${m.leftTurns} / ${m.rightTurns}`, 'turnCount'],
     ['Średni czas skrętu', `${fmt(m.meanTurnDuration, 2)} s`, 'turnDuration'],
-    ['Maks. kąt, lewa / prawa', `${fmt(m.maxEdgeL)}° / ${fmt(m.maxEdgeR)}°`, 'maxEdge'],
-    ['Symetria nóg', `${fmt(m.legSymmetry, 0)}%`, 'symmetry'],
-    ['Symetria skrętów', `${fmt(m.turnSymmetry, 0)}%`, 'symmetry'],
+    ...(board ? [
+      ['Maks. kąt, palce / pięty', `${fmt(ride.maxToe)}° / ${fmt(ride.maxHeel)}°`, 'maxEdge'],
+      ['Symetria palców i pięt<span class="exp">plus: mocniej na palcach</span>', `${fmt(ride.edgeSymmetry, 0)}%`, 'symmetry'],
+      ['Jazda na switchu<span class="exp">część skrętów</span>', Number.isFinite(ride.switchShare) ? `${fmt(ride.switchShare)}%` : '–', 'switchShare'],
+    ] : [
+      ['Maks. kąt, lewa / prawa', `${fmt(m.maxEdgeL)}° / ${fmt(m.maxEdgeR)}°`, 'maxEdge'],
+      ['Symetria nóg', `${fmt(m.legSymmetry, 0)}%`, 'symmetry'],
+      ['Symetria skrętów', `${fmt(m.turnSymmetry, 0)}%`, 'symmetry'],
+    ]),
     ['Szybkość zmiany krawędzi', `${fmt(m.meanEdgeChangeRate)} °/s`, 'edgeChangeRate'],
-    ['Opóźnienie prawej nogi', `${fmt(m.meanEdgeLagMs)} ms`, 'edgeLag'],
+    board ? ['Opóźnienie tylnej nogi', `${fmt(ride.backLagMs)} ms`, 'edgeLag'] : ['Opóźnienie prawej nogi', `${fmt(m.meanEdgeLagMs)} ms`, 'edgeLag'],
     ['Zmienność rytmu', `${fmt(m.rhythmCV, 0)}%`, 'rhythm'],
     ['Płynność', `${fmt(m.smoothness * 100, 0)} / 100`, 'smoothness'],
     ...(radii.n ? [
       ['Promień skrętu, mediana', `${fmt(radii.radius)} m`, 'turnRadius'],
-      [sidecut ? `Promień cięcia narty R ${fmt(sidecut, sidecut % 1 ? 1 : 0)}` : 'Promień cięcia', sidecut ? `${fmt(radii.carveRadius)} m` : 'wpisz promień narty', 'turnRadius'],
+      [sidecut ? `Promień cięcia ${board ? 'deski' : 'narty'} R ${fmt(sidecut, sidecut % 1 ? 1 : 0)}` : 'Promień cięcia', sidecut ? `${fmt(radii.carveRadius)} m` : `wpisz promień ${board ? 'deski' : 'narty'}`, 'turnRadius'],
     ] : []),
     ...(snow ? [
       ['Nachylenie stoku, średnio / najwięcej', `${fmt(mean(snow.runs.map((r) => r.slope)))}° / ${fmt(Math.max(...snow.runs.map((r) => r.steepest)))}°`, 'slope'],
@@ -822,7 +864,7 @@ function showSession(s) {
   det.innerHTML = `
     <button class="link back" id="bBack">Przejazdy</button>
     <h1>${s.simulated ? 'Przykładowy przejazd' : `${w.date}, ${w.time}`}</h1>
-    ${s.simulated ? '<p class="sim-note"><b>Symulacja z programu.</b> To nie jest prawdziwy przejazd. Ruch nart, trasę i prędkość wyliczył komputer, żeby pokazać, jak działa powtórka.</p>' : ''}
+    ${s.simulated ? `<p class="sim-note"><b>Symulacja z programu.</b> To nie jest prawdziwy przejazd. Ruch ${board ? 'deski' : 'nart'}, trasę i prędkość wyliczył komputer, żeby pokazać, jak działa powtórka.</p>` : ''}
     ${m ? `<div class="stats lead">
       <div><span class="v">${m.turnCount}</span><span class="k">${turnsWord(m.turnCount)}</span></div>
       <div><span class="v">${Number.isFinite(maxEdge) ? `${fmt(maxEdge)}°` : '–'}</span><span class="k">maks. kąt</span></div>
@@ -831,12 +873,12 @@ function showSession(s) {
     ${track ? speedHtml(track) : ''}
     ${s.devices.some((d) => d.t.length > 1) ? replayHtml(s.simulated) : ''}
     ${track ? trackHtml(track, s, tricks) : ''}
-    ${tricksHtml(tricks, Math.min(...s.devices.filter((d) => d.t.length > 1).map((d) => d.t[0])), m)}
+    ${tricksHtml(tricks, Math.min(...s.devices.filter((d) => d.t.length > 1).map((d) => d.t[0])), m, board)}
     <div class="group pad"><div class="chart-label">Kąt wychylenia <i class="sl">lewa</i><i class="sr">prawa</i></div>
     <div class="plot"><canvas id="sessChart" class="chart tall"></canvas><i class="playhead" id="playhead"></i></div></div>
     ${m?.turnCount ? `<h2>Skręty</h2><div class="group metrics">${table(false)}</div>
     <h2>Technika, wskaźniki próbne</h2><div class="group metrics">${table(true)}</div>
-    <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. ${snow ? 'W zjazdach kąty są liczone względem śniegu, poza nimi względem pionu. Ugięcie buta to pochylenie cholewki w przód względem postawy z kalibracji: kąt, a nie siła nacisku.' : 'Kąty są szacowane względem pionu.'} Nacisk na narty i balans ciała nie są mierzone.${radii.n ? ' Kształt trasy między punktami GPS jest odtworzony z obrotu butów. Promień skrętu wynika z prędkości telefonu i obrotu butów. Promień cięcia to taki, jaki narta zatoczyłaby przy tym kącie bez ześlizgu, więc duża różnica może oznaczać ześlizg.' : ''}</p>` : ''}
+    <p class="fine">Te wskaźniki są eksperymentalne i nie zostały jeszcze sprawdzone na stoku. ${board ? 'Tryb snowboardowy powstał bez nagrań z prawdziwej deski. Kąt jest mierzony na bucie, więc zgięcie kostki dodaje się do kąta deski, najbardziej na palcach. Switch to jazda tyłem deski do przodu, rozpoznana po tym, że skręt idzie w stronę przeciwną do pochylenia.' : ''} ${snow ? 'W zjazdach kąty są liczone względem śniegu, poza nimi względem pionu. Ugięcie buta to pochylenie cholewki w przód względem postawy z kalibracji: kąt, a nie siła nacisku.' : 'Kąty są szacowane względem pionu.'} Nacisk ${board ? 'na deskę' : 'na narty'} i balans ciała nie są mierzone.${radii.n ? ` Kształt trasy między punktami GPS jest odtworzony z obrotu butów. Promień skrętu wynika z prędkości telefonu i obrotu butów. Promień cięcia to taki, jaki ${board ? 'deska zatoczyłaby' : 'narta zatoczyłaby'} przy tym kącie bez ześlizgu, więc duża różnica może oznaczać ześlizg.` : ''}</p>` : ''}
     ${activityHtml(act, track)}
     <h2>Nagranie</h2><div class="group metrics">
       <div class="metric"><span class="k">Czas</span><span class="v">${duration(s.durationS)}</span></div>
@@ -855,7 +897,7 @@ function showSession(s) {
   const series = s.devices.map((d, i) => ({ t: d.t, values: processed[i].roll, color: css(d.side === 2 ? '--right' : '--left') }));
   const t = s.devices.reduce((a, d) => (d.t.length > a.length ? d.t : a), []);
   window.scrollTo(0, 0);
-  setupReplay(s, processed, analysis, track, tricks ?? []);
+  setupReplay(s, processed, analysis, track, tricks ?? [], ride);
   $('#trickList')?.addEventListener('click', (e) => {
     const b = e.target.closest('.run-item');
     if (!b || !replay) return;
@@ -873,7 +915,7 @@ function activityHtml({ total }, track) {
     <p class="fine">Chodzenie jest rozpoznawane po ruchu butów na przemian, a zjazdy i wyciąg po GPS. Skręty są liczone tylko w zjazdach, a bez trasy wszędzie poza chodzeniem.</p>`;
 }
 /** Jumps, hops, spins and falls; from = start of the recording, so that the times are those of the replay. */
-function tricksHtml(tricks, from, m) {
+function tricksHtml(tricks, from, m, board = false) {
   if (!tricks || (!tricks.length && !m?.turnCount)) return '';
   const ten = (v) => Math.round(Math.abs(v) / 10) * 10, s1 = (v) => fmt(v, 1).replace('.', ','), side = (v) => (v > 0 ? 'w lewo' : 'w prawo');
   const item = (x, i) => {
@@ -887,7 +929,7 @@ function tricksHtml(tricks, from, m) {
     return `<button class="run-item" data-trick="${i}"><span>${name}<span class="exp">${at}, ${note}</span></span><span class="v">${val}<span class="exp">${unit}</span></span></button>`;
   };
   return `<h2>Skoki, obroty i upadki, wskaźnik próbny</h2>${tricks.length ? `<div class="group" id="trickList">${tricks.map(item).join('')}</div>
-    <p class="fine">Dotknij pozycji, żeby zobaczyć ją w powtórce. Czas w powietrzu jest liczony z ruchu butów, z dokładnością do ok. 0,1 s, a długość z tego czasu i prędkości telefonu. Mały podskok może być też mocnym odciążeniem nart między skrętami. Upadek jest rozpoznawany po butach leżących na boku przy prawie zerowej prędkości, więc szybkie podniesienie się może mu umknąć.</p>` : '<p class="fine">Nie znaleziono skoków, obrotów większych niż zwykły skręt ani upadków.</p>'}`;
+    <p class="fine">Dotknij pozycji, żeby zobaczyć ją w powtórce. Czas w powietrzu jest liczony z ruchu butów, z dokładnością do ok. 0,1 s, a długość z tego czasu i prędkości telefonu. Mały podskok może być też mocnym odciążeniem ${board ? 'deski' : 'nart'} między skrętami. Upadek jest rozpoznawany po butach leżących na boku przy prawie zerowej prędkości, więc szybkie podniesienie się może mu umknąć.${board ? ' Siadanie na śniegu jest pomijane.' : ''}</p>` : '<p class="fine">Nie znaleziono skoków, obrotów większych niż zwykły skręt ani upadków.</p>'}`;
 }
 const speedHtml = (track, r = track.runs) => `<div class="stats second">
       <div><span class="v">${kmh(track.maxSpeed)}<small> km/h</small></span><span class="k">maks. prędkość</span></div>
@@ -927,8 +969,8 @@ const replayHtml = (sim) => `<h2>Powtórka${sim ? ' (symulacja)' : ''}</h2>
     </div>`;
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 /** One time cursor for the skis, the map and the chart. */
-function setupReplay(s, processed, analysis, track, tricks) {
-  const boots = s.devices.map((d, i) => ({ side: sideKey(d.side) ?? (i === 0 ? 'left' : 'right'), t: d.t, roll: processed[i].roll, pitch: processed[i].pitch, yaw: processed[i].yaw })).filter((b) => b.t.length > 1);
+function setupReplay(s, processed, analysis, track, tricks, ride = null) {
+  const boots = s.devices.map((d, i) => ({ side: sideKey(d.side) ?? (i === 0 ? 'left' : 'right'), t: d.t, roll: processed[i].roll, pitch: processed[i].pitch, yaw: processed[i].way ?? processed[i].yaw })).filter((b) => b.t.length > 1);
   const path = track ? estimatePath(track, boots) : null;
   const seek = (t) => replay?.seek(t);
   const map = track ? setupMap($('#sessionDetail'), track, path, analysis.turns ?? [], seek, tricks) : null;
@@ -939,6 +981,7 @@ function setupReplay(s, processed, analysis, track, tricks) {
   $('#rpSpdBox').hidden = !path;
   replay = new Replay({
     boots, path, edges: map?.edges ?? [], kinds: map?.kinds ?? [], segs: track?.segs ?? [],
+    rig: ride && { goofy: ride.stance === 'goofy' }, heading: ride?.heading ?? null,
     onTime(t, o) {
       $('#rpL').textContent = deg(o.left);
       $('#rpR').textContent = deg(o.right);
@@ -1172,6 +1215,12 @@ const CAL_STEPS = [
   { id: 'roll', title: 'Kołysanie na krawędziach', text: 'Przechylaj obie narty na krawędzie: w lewo i w prawo, kilka razy, przez 5 s (obrót wokół osi narty).', dur: 5, motion: 'rock' },
   { id: 'tip', title: 'Uniesienie dzioba', text: 'Unieś dziób narty (pięta zostaje na ziemi) i opuść. Najpierw lewa, potem prawa narta. 6 s.', dur: 6, motion: 'tip' },
 ];
+const BOARD_STEPS = {
+  side: 'Stań na obu nogach, jeszcze bez deski. Po starcie odliczania unieś LEWĄ nogę i potrząsaj nią przez 3 s.',
+  static: 'Zapnij obie nogi i stań na płaskim w swojej pozycji do jazdy, z lekko ugiętymi kolanami i deską płasko. Nie ruszaj się przez 3 s.',
+  roll: 'Przechylaj deskę na palce i na pięty, kilka razy, przez 5 s. Możesz się czegoś przytrzymać.',
+  tip: 'Unieś dziób deski, tył zostaje na śniegu, i opuść. Kilka razy przez 6 s.',
+};
 let calRes = null;
 
 function renderCalSteps(active = -1) {
@@ -1201,6 +1250,7 @@ function capture(seconds, motion) {
 }
 
 async function countdown(panel, step) {
+  if (gear.board) step = { ...step, text: BOARD_STEPS[step.id] };
   for (let i = 3; i > 0; i--) {
     panel.innerHTML = `<div class="big">${step.title}</div><p>${step.text}</p><div class="countdown">${i}</div>`;
     await new Promise((r) => setTimeout(r, 1000));
@@ -1208,10 +1258,16 @@ async function countdown(panel, step) {
   panel.innerHTML = `<div class="big">${step.title}</div><p>${step.text}</p><div class="countdown">Teraz</div>`;
 }
 
+/** Putting the bindings on takes longer than a countdown. */
+const strapIn = (panel) => new Promise((go) => {
+  panel.innerHTML = '<div class="big">Zapnij deskę</div><p>Stań na płaskim i zapnij obie nogi. Potem dotknij „Dalej”.</p><button class="btn primary wide">Dalej</button>';
+  $('button', panel).addEventListener('click', go);
+});
+
 $('#btnCalReset').addEventListener('click', () => {
-  if (!confirm('Usunąć kalibrację wszystkich połączonych czujników?')) return;
+  if (!confirm(`Usunąć kalibrację (${gear.board ? 'snowboard' : 'narty'}) wszystkich połączonych czujników?`)) return;
   for (const d of state.devices) {
-    localStorage.removeItem(`cal:${d.id}`);
+    localStorage.removeItem(calKey(d.id, gear.board));
     d.calibration = null;
     state.proc.get(d.id)?.setCalibration(null);
   }
@@ -1232,6 +1288,7 @@ $('#btnCalStart').addEventListener('click', async () => {
       const step = CAL_STEPS[si];
       if (step.needs2 && devs.length < 2) continue;
       renderCalSteps(si);
+      if (gear.board && step.id === 'static') await strapIn(panel);
       let ok = false;
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         await countdown(panel, step);
@@ -1248,7 +1305,7 @@ $('#btnCalStart').addEventListener('click', async () => {
     // save
     for (const d of devs) {
       const r = calRes.get(d.id);
-      const c = { R: r.pitch.R, gyroBias: r.static.gyroBias, side: d.side, time: Math.floor(Date.now() / 1000) };
+      const c = { R: r.pitch.R, gyroBias: r.static.gyroBias, side: d.side, board: gear.board, goofy: gear.board && gear.goofy, time: Math.floor(Date.now() / 1000) };
       d.calibration = c;
       saveCal(d.id, c);
       state.proc.get(d.id).setCalibration(c);
@@ -1295,6 +1352,43 @@ function evaluateStep(step, devs, data, panel) {
   panel.innerHTML = `<div class="big">${step.title}</div>` + lines.map((l) => `<div>${l}</div>`).join('');
   return allOk;
 }
+
+// ---------------------------------------------------------------- skis or snowboard
+/** Everything on the page that depends on the choice. */
+function applyGear() {
+  const { board, goofy } = gear;
+  document.body.classList.toggle('board', board);
+  $$('#gearSport button').forEach((b) => b.classList.toggle('on', (b.dataset.v === 'board') === board));
+  $$('#gearStance button').forEach((b) => b.classList.toggle('on', b.dataset.v === gear.stance));
+  $('#stanceNote').textContent = goofy ? 'goofy' : 'regular';
+  $('#lblL').textContent = board ? `Lewa, ${goofy ? 'tył' : 'przód'}` : 'Lewa';
+  $('#lblR').textContent = board ? `Prawa, ${goofy ? 'przód' : 'tył'}` : 'Prawa';
+  $('#edgeName').textContent = '–';
+  $('#sidecut').value = localStorage.getItem(gear.sidecutKey()) ?? '';
+  view.setRig(board ? { goofy } : null);
+}
+/** The setting must not change under a recording or a calibration that is running. */
+function chooseGear(key, v) {
+  if (localStorage.getItem(key) === v) return;
+  if (state.recorder.active || state.recBusy) { banner('Najpierw zakończ przejazd.', 6); return; }
+  if ($('#btnCalStart').disabled) { banner('Najpierw dokończ kalibrację.', 6); return; }
+  const was = gear.board;
+  localStorage.setItem(key, v);
+  for (const d of state.devices) {
+    const c = loadCal(d.id);
+    d.calibration = c && cal.isRotation(c.R, 1e-2) ? forStance(c, gear.stance) : null;
+    state.proc.get(d.id)?.setCalibration(d.calibration);
+    state.proc.get(d.id)?.reset();
+    state.live.set(d.id, { t: [], roll: [], acc: [[], [], []] });
+  }
+  state.count = newCount(Infinity);
+  applyGear();
+  renderDevices();
+  if (was !== gear.board && state.devices.some((d) => !d.calibration)) banner(`${gear.board ? 'Snowboard' : 'Narty'}: zrób kalibrację, zanim ruszysz.`, 8);
+}
+$$('#gearSport button').forEach((b) => b.addEventListener('click', () => chooseGear('em.sport', b.dataset.v)));
+$$('#gearStance button').forEach((b) => b.addEventListener('click', () => chooseGear('em.stance', b.dataset.v)));
+applyGear();
 
 // ---------------------------------------------------------------- background / lock screen
 document.addEventListener('visibilitychange', async () => {
@@ -1386,7 +1480,7 @@ if (native?.update) {
 }
 if (!window.isSecureContext && !native) banner('Strona nie jest otwarta przez HTTPS – Web Bluetooth będzie niedostępny.');
 renderCoachNote();
-const APP_BUILD = '2026-12-30a';  // bump on changes: confirms the phone loaded the new code
+const APP_BUILD = '2026-12-30b';  // bump on changes: confirms the phone loaded the new code
 log(`EdgeMaster ${native ? 'iPhone' : 'web app'} gotowa (build ${APP_BUILD}, ${navigator.userAgent.match(/(Bluefy|Edg|Chrome|Safari)\/[\d.]+/g)?.join(' ') ?? 'unknown browser'}).`);
 // Last line on purpose: a downloaded version becomes permanent only if the script got this far.
 native?.update?.booted().then((r) => {

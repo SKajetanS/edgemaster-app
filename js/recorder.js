@@ -484,7 +484,7 @@ export const recordingJournal = {
  * its samples, about 36 MB for two hours. A missing entry is made from the ride itself.
  */
 const HEADS = 'em.heads';
-const head = (s) => ({ id: s.id, name: s.name, startedAt: s.startedAt, durationS: s.durationS, summary: s.summary, devices: s.devices.map((d) => ({ side: d.side, uid: d.uid, n: d.seq.length, missing: d.missing })) });
+const head = (s) => ({ id: s.id, name: s.name, startedAt: s.startedAt, durationS: s.durationS, summary: s.summary, sport: s.sport, devices: s.devices.map((d) => ({ side: d.side, uid: d.uid, n: d.seq.length, missing: d.missing })) });
 const heads = {
   all() { try { return JSON.parse(localStorage.getItem(HEADS)) ?? {}; } catch { return {}; } },
   write(a) { try { localStorage.setItem(HEADS, JSON.stringify(a)); } catch { /* full: the list reads the rides again */ } },
@@ -511,6 +511,7 @@ export function sessionToCsv(session, processed = null) {
   const sideName = ['?', 'L', 'R'];
   const rows = [];
   rows.push('# EdgeMaster session ' + session.name + ' (' + session.startedAt + ')');
+  if (session.sport) rows.push(`# sport ${session.sport} ${session.stance ?? ''}`.trimEnd());
   for (const d of session.devices) {
     const sc = d.srcCount ? ` sources live ${d.srcCount[0]} delayed ${d.srcCount[1]} backfill ${d.srcCount[2]}` : '';
     const tf = d.timeFit ? (d.timeFit.ok ? ` measured ${d.timeFit.hz.toFixed(2)} Hz (fit inliers ${(d.timeFit.inlierFrac * 100).toFixed(1)}%)` : ` time fit failed: ${d.timeFit.reason}`) : '';

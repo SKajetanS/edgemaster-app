@@ -15,6 +15,8 @@
 //                axis that rises against gravity is the tip.
 //     (Gravity alone fixes only z_B: it cannot tell where the ski points and gives no
 //      yaw reference - steps 2 and 3 are required.)
+//  On a snowboard the same steps are done strapped in, with the board: rock it onto the toe and the
+//  heel edge, lift its nose. x_B is then the long axis of the board (snowboard.js).
 //  4. SIDE     - lift/shake ONE named foot; the sensor with more motion energy is that foot.
 //
 // Quality metrics are returned for every step so the UI can ask to repeat it.
@@ -126,12 +128,15 @@ export function isRotation(R, tol = 1e-3) {
   return err < tol && m3.det(R) > 0;
 }
 
-/** Serialises a calibration into a 64-byte blob for the device (CAL_WRITE). */
-export function packCalibration({ R, gyroBias, side }) {
+/** Serialises a calibration into a 64-byte blob for the device (CAL_WRITE). board: the axes are
+ *  those of a snowboard, not of a ski (byte 2, zero in older blobs), goofy: its nose is the end under the right foot (byte 3). */
+export function packCalibration({ R, gyroBias, side, board = false, goofy = false }) {
   const buf = new ArrayBuffer(64);
   const dv = new DataView(buf);
   dv.setUint8(0, 1); // blob version
   dv.setUint8(1, side || 0);
+  dv.setUint8(2, board ? 1 : 0);
+  dv.setUint8(3, goofy ? 1 : 0);
   let o = 4;
   for (const row of R) for (const v of row) { dv.setFloat32(o, v, true); o += 4; }
   for (const v of gyroBias) { dv.setFloat32(o, v, true); o += 4; }
@@ -147,7 +152,7 @@ export function unpackCalibration(bytes) {
   for (let i = 0; i < 3; i++) { const r = []; for (let j = 0; j < 3; j++) { r.push(dv.getFloat32(o, true)); o += 4; } R.push(r); }
   const gyroBias = [];
   for (let i = 0; i < 3; i++) { gyroBias.push(dv.getFloat32(o, true)); o += 4; }
-  return { R, gyroBias, side: dv.getUint8(1), time: dv.getUint32(60, true) };
+  return { R, gyroBias, side: dv.getUint8(1), board: dv.getUint8(2) === 1, goofy: dv.getUint8(3) === 1, time: dv.getUint32(60, true) };
 }
 
 /**

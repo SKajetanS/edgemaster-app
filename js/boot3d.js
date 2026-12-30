@@ -5,10 +5,12 @@
 // changed. Sky, ridge and snow are computed in one shader, no pictures.
 // A replay additionally moves the piste under the skis, turns them about the vertical and draws
 // the route on the snow (setGround / setLine); the live picture uses none of this.
+// On a snowboard both sensors sit on one board: it is drawn at the mean of their angles.
 // Fallback (no WebGL / model failed to load): the original canvas-2D box model.
 // Orientation shown = roll and pitch from the fusion filter. Yaw is NOT shown: a 6-axis
 // IMU has no absolute heading reference, its yaw drifts.
 import { quat, m3 } from '../algorithms/math3d.js';
+import { boardPrims, EDGE_Y } from './board-model.js';
 
 const SIDE_COLORS = { left: [0.005, 0.14, 0.72], right: [0.86, 0.13, 0.0] };   // linear; --left / --right in app.css
 const SNOW_Z = -4.0;        // cm, just under the ski base
@@ -48,6 +50,7 @@ export class BootView {
     this.impl = null;
     this.ground = LIVE_GROUND;
     this.line = null;
+    this.rig = null;
     const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' });
     if (!gl) { this.impl = new Canvas2DView(canvas); return; }
     this.impl = new GLView(gl);
@@ -60,6 +63,12 @@ export class BootView {
       this.impl = new Canvas2DView(c2);
       this.dirty = true;
     });
+  }
+  /** null: skis; {goofy}: snowboard. */
+  setRig(rig) {
+    if (!rig === !this.rig && rig?.goofy === this.rig?.goofy) return;
+    this.rig = rig;
+    this.dirty = true;
   }
   set(side, q) {
     const b = this.boots[side];
@@ -75,7 +84,7 @@ export class BootView {
     const b = this.boots[side], h = yaw / 2, z = Math.sin(h), w = Math.cos(h);
     const cr = Math.cos(roll / 2), sr = Math.sin(roll / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
     const q = [cr * cp, sr * cp, cr * sp, -sr * sp];
-    Object.assign(b, { q: [w * q[0] - z * q[3], w * q[1] - z * q[2], w * q[2] + z * q[1], w * q[3] + z * q[0]], yaw, active: true });
+    Object.assign(b, { q: [w * q[0] - z * q[3], w * q[1] - z * q[2], w * q[2] + z * q[1], w * q[3] + z * q[0]], roll, pitch, yaw, active: true });
     this.dirty = true;
   }
   /** Replay: a = direction of view relative to the grooming (rad), x/y = place on the piste (cm),
@@ -117,8 +126,16 @@ export class BootView {
     this.dirty = false;
     const route = this.ground !== LIVE_GROUND;
     this.cam ??= camera(this.titleBottom(), this.c.clientHeight, route ? EYE_ROUTE : EYE, route ? BELOW_ROUTE : BELOW);
-    this.impl.render(this.boots, W, H, this.cam, this.ground, this.line);
+    this.impl.render(this.boots, W, H, this.cam, this.ground, this.line, this.rig);
   }
+}
+
+/** One board from two feet: the mean of those that have data. */
+function boardPose(boots) {
+  const all = Object.values(boots), on = all.some((b) => b.active) ? all.filter((b) => b.active) : all, m = (k) => on.reduce((s, b) => s + (b[k] ?? 0), 0) / on.length;
+  const cr = Math.cos(m('roll') / 2), sr = Math.sin(m('roll') / 2), cp = Math.cos(m('pitch') / 2), sp = Math.sin(m('pitch') / 2), h = (on[0].yaw ?? 0) / 2, z = Math.sin(h), w = Math.cos(h);
+  const q = [cr * cp, sr * cp, cr * sp, -sr * sp];
+  return { q: [w * q[0] - z * q[3], w * q[1] - z * q[2], w * q[2] + z * q[1], w * q[3] + z * q[0]], active: on[0].active, fade: on[0].fade };
 }
 
 // ------------------------------------------------------------------ GLB loading
@@ -344,12 +361,17 @@ class GLView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.prims = (await loadGlb(url)).map((p) => ({
+    this.prims = this._upload(await loadGlb(url));
+    this.ready = true;
+  }
+
+  _upload(prims) {
+    const gl = this.gl;
+    return prims.map((p) => ({
       ...p, count: p.idx.length,
       vb: this._buffer(gl.ARRAY_BUFFER, p.pos), nb: this._buffer(gl.ARRAY_BUFFER, p.nrm), ab: this._buffer(gl.ARRAY_BUFFER, p.ao),
       ib: this._buffer(gl.ELEMENT_ARRAY_BUFFER, p.idx),
     }));
-    this.ready = true;
   }
 
   _buffer(target, data) {
@@ -371,9 +393,14 @@ class GLView {
     gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
   }
 
-  render(boots, W, H, { eye, target, fov }, ground, line) {
+  render(boots, W, H, { eye, target, fov }, ground, line, rig = null) {
     const gl = this.gl, area = [SHADOW.x, SHADOW.y, SHADOW.size, SNOW_Z];
-    const models = Object.entries(boots).map(([side, b]) => {
+    if (rig) this.board ??= this._upload(boardPrims());
+    const prims = rig ? this.board : this.prims, front = rig?.goofy ? 'right' : 'left', back = rig?.goofy ? 'left' : 'right';
+    const models = rig ? [boardPose(boots)].map((b) => {
+      const R = quat.toMatrix(b.q);
+      return { side: null, b, M: mat4.fromRotTrans(R, [0, 0, EDGE_Y * Math.abs(R[2][1]) + SNOW_Z * (1 - R[2][2])], rig.goofy ? -1 : 1) };
+    }) : Object.entries(boots).map(([side, b]) => {
       const left = side === 'left', R = quat.toMatrix(b.q);
       // a ski on edge stands on its edge: lift it by half its width
       const lift = 5.5 * Math.abs(R[2][1]);
@@ -388,7 +415,7 @@ class GLView {
     gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.cast.prog);
     gl.uniform3fv(this.cast.u.uSun, SUN); gl.uniform4fv(this.cast.u.uArea, area);
-    for (const { M } of models) { gl.uniformMatrix4fv(this.cast.u.uModel, false, M); for (const p of this.prims) this._draw(p, false); }
+    for (const { M } of models) { gl.uniformMatrix4fv(this.cast.u.uModel, false, M); for (const p of prims) this._draw(p, false); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     // 2. sky and snow
@@ -426,9 +453,10 @@ class GLView {
     gl.uniform3fv(m.uEye, eye); gl.uniform3fv(m.uSun, SUN);
     for (const { side, b, M } of models) {
       gl.uniformMatrix4fv(m.uModel, false, M);
-      gl.uniform1f(m.uFade, b.active ? 0 : b.fade ?? 0.72);
-      for (const p of this.prims) {
-        gl.uniform3fv(m.uColor, p.name === 'accent' ? SIDE_COLORS[side] : p.color);
+      for (const p of prims) {
+        const foot = p.part ? (p.part === 'F' ? front : back) : side, o = foot ? boots[foot] : b;     // a foot without data is pale, the board only without both
+        gl.uniform1f(m.uFade, o.active ? 0 : o.fade ?? 0.72);
+        gl.uniform3fv(m.uColor, p.name === 'accent' ? SIDE_COLORS[foot] : p.color);
         gl.uniform1f(m.uMetal, p.name === 'accent' ? 0 : p.metal);
         gl.uniform1f(m.uRough, p.name === 'accent' ? 0.6 : p.rough);
         this._draw(p, true);
@@ -464,8 +492,10 @@ class Canvas2DView {
     this.ctx = canvas.getContext('2d');
     this.ready = true;
     this.models = { left: boxModel('#0b62d6'), right: boxModel('#d14f00') };
+    this.board = box(0, 0, -3.5, 156, 26, 1.2, '#d9dde3');
+    this.foot = (x, color) => [...box(x, 1, 1, 11, 30, 6, '#3a3f47'), ...box(x, 6, 14, 11, 14, 22, color)];
   }
-  render(boots, W, H) {
+  render(boots, W, H, cam, ground, line, rig = null) {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, W, H);
     const yaw = 0.5, elev = 0.3;
@@ -473,15 +503,16 @@ class Canvas2DView {
       [[Math.cos(elev), 0, Math.sin(elev)], [0, 1, 0], [-Math.sin(elev), 0, Math.cos(elev)]],
       [[Math.cos(yaw), -Math.sin(yaw), 0], [Math.sin(yaw), Math.cos(yaw), 0], [0, 0, 1]],
     );
-    const scale = Math.min(W / 95, H / 75);
+    const scale = Math.min(W / 95, H / 75) * (rig ? 0.75 : 1);
     const light = [0.3, 0.5, 0.8];
     const faces = [];
-    for (const [side, b] of Object.entries(boots)) {
+    const parts = rig ? [{ b: boardPose(boots), off: [0, 0, 0], my: rig.goofy ? -1 : 1, faces: [...this.board, ...this.foot(26, rig.goofy ? '#d14f00' : '#0b62d6'), ...this.foot(-26, rig.goofy ? '#0b62d6' : '#d14f00')] }]
+      : Object.entries(boots).map(([side, b]) => ({ b, off: [0, side === 'left' ? 16 : -16, 0], my: 1, faces: this.models[side] }));
+    for (const { b, off, my, faces: list } of parts) {
       const R = quat.toMatrix(b.q);
-      const off = side === 'left' ? [0, 16, 0] : [0, -16, 0];
-      for (const f of this.models[side]) {
+      for (const f of list) {
         const pv = f.pts.map((p) => {
-          const r = m3.mulVec(R, p);
+          const r = m3.mulVec(R, [p[0], my * p[1], p[2]]);
           const w = m3.mulVec(camR, [r[0] + off[0], r[1] + off[1], r[2] + off[2]]);
           return [-w[1], w[2], -w[0]];
         });

@@ -27,6 +27,7 @@ export const METRIC_INFO = {
   smoothness: { unit: '', experimental: true },
   slope: { unit: 'deg', experimental: true, note: 'height of the phone / way down the fall line' },
   flex: { unit: 'deg', experimental: true, note: 'boot shaft against the calibration posture; an angle, not a pressure' },
+  switchShare: { unit: '%', experimental: true, note: 'snowboard: turns made tail first' },
   turnRadius: { unit: 'm', experimental: true, note: 'phone speed / boot rotation, estimate' },
 };
 
